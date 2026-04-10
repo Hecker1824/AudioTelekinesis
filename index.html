@@ -535,6 +535,10 @@
             <canvas id="receiver-canvas" class="canvas-scaled" width="320" height="200"></canvas>
         </div>
 
+        <!-- FFT Spectrum Visualizer -->
+        <div class="volume-label hidden" id="fft-label">🎙 SPECTRE AUDIO (FFT)</div>
+        <canvas id="fft-canvas" class="hidden" width="320" height="50" style="display:block;margin:8px auto;border:1px solid rgba(0,255,65,0.3);border-radius:3px;background:#000;"></canvas>
+
         <div class="info-text" id="receiver-info">En attente d'un signal...</div>
 
         <!-- Live microphone volume meter -->
@@ -570,11 +574,10 @@
             TARGET_WIDTH: 80,
             NUM_COLORS: 16,
             CHUNK_SIZE: 140,     // bytes of binary data per ggwave message
-            SAMPLE_RATE: 48000,
-            VOLUME: 10,
+            VOLUME: 20,          // increased volume for better detection
             BEEP_FREQ: 2500,
-            BEEP_DURATION: 0.4,
-            INTER_PACKET_DELAY: 350, // ms between packets
+            BEEP_DURATION: 0.6,  // longer beep for better sync
+            INTER_PACKET_DELAY: 500, // more gap between packets for reliable decode
         };
 
         // ─── DOM REFERENCES ───────────────────────────────────
@@ -606,6 +609,8 @@
             volumeMeter:     document.getElementById('volume-meter'),
             volumeFill:      document.getElementById('volume-meter-fill'),
             volumeLabel:     document.getElementById('volume-label'),
+            fftCanvas:       document.getElementById('fft-canvas'),
+            fftLabel:        document.getElementById('fft-label'),
         };
 
         // ─── STATE ────────────────────────────────────────────
@@ -617,9 +622,13 @@
         let isListening = false;
         let mediaStream = null;
         let processorNode = null;
+        let sourceNode = null;
         let protocolId = 0;
         let analyserNode = null;
         let volumeAnimFrame = null;
+        let ggInstanceRx = null;    // dedicated RX instance
+        let actualSampleRate = 48000; // will be set from AudioContext
+        let decodeCallCount = 0;    // debug counter
 
         // ─── LOGGING ─────────────────────────────────────────
         function log(msg, type = '') {
@@ -667,25 +676,34 @@
                 gg = await ggwave_factory();
                 log('Module GGWave chargé avec succès', 'success');
 
-                const params = gg.getDefaultParameters();
-                params.sampleRateInp = CONFIG.SAMPLE_RATE;
-                params.sampleRateOut = CONFIG.SAMPLE_RATE;
+                // Log all available properties for debugging
+                const keys = Object.keys(gg).filter(k => k.includes('PROTOCOL') || k.includes('Protocol') || k.includes('OPERATING'));
+                console.log('[GGWave] Available keys:', keys);
+                console.log('[GGWave] ProtocolId:', gg.ProtocolId);
+                if (gg.ProtocolId) {
+                    console.log('[GGWave] ProtocolId values:', Object.keys(gg.ProtocolId));
+                }
 
-                ggInstance = gg.init(params);
-                log(`Instance GGWave créée (SR: ${CONFIG.SAMPLE_RATE}Hz)`, 'important');
-
-                // Resolve protocol ID (try enum first, fallback to 0)
+                // Resolve protocol ID: try [MT] Normal for robustness, fallback to Audible Normal
                 try {
-                    if (gg.ProtocolId && gg.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL !== undefined) {
-                        protocolId = gg.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL;
-                        log('Protocole: AUDIBLE_NORMAL (enum)');
+                    if (gg.ProtocolId) {
+                        if (gg.ProtocolId.GGWAVE_PROTOCOL_MT_NORMAL !== undefined) {
+                            protocolId = gg.ProtocolId.GGWAVE_PROTOCOL_MT_NORMAL;
+                            log('Protocole: MT_NORMAL (multi-tone, le plus robuste)');
+                        } else if (gg.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL !== undefined) {
+                            protocolId = gg.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL;
+                            log('Protocole: AUDIBLE_NORMAL (enum)');
+                        } else {
+                            protocolId = 1; // audible fast as numeric fallback
+                            log('Protocole: id=1 (fallback)');
+                        }
                     } else {
-                        protocolId = 0;
-                        log('Protocole: AUDIBLE_NORMAL (id=0)');
+                        protocolId = 1;
+                        log('Protocole: id=1 (no enum, numeric fallback)');
                     }
                 } catch {
-                    protocolId = 0;
-                    log('Protocole: AUDIBLE_NORMAL (fallback id=0)');
+                    protocolId = 1;
+                    log('Protocole: id=1 (catch fallback)');
                 }
 
                 setStatus('Prêt — Choisissez un mode');
@@ -700,12 +718,37 @@
             }
         }
 
+        // Create GGWave instance for a specific sample rate
+        function createGGInstance(sampleRate) {
+            const params = gg.getDefaultParameters();
+            params.sampleRateInp = sampleRate;
+            params.sampleRateOut = sampleRate;
+            console.log('[GGWave] Creating instance with params:', JSON.stringify({
+                sampleRateInp: params.sampleRateInp,
+                sampleRateOut: params.sampleRateOut,
+                samplesPerFrame: params.samplesPerFrame,
+                payloadLength: params.payloadLength,
+                operatingMode: params.operatingMode,
+            }));
+            return gg.init(params);
+        }
+
         // ─── AUDIO CONTEXT ───────────────────────────────────
+        // DO NOT force sampleRate — let the system use its native rate
+        // Forcing 48000 when hardware runs at 44100 causes GGWave to fail silently
         async function ensureAudioCtx() {
             if (!audioCtx) {
-                audioCtx = new (window.AudioContext || window.webkitAudioContext)({
-                    sampleRate: CONFIG.SAMPLE_RATE
-                });
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                actualSampleRate = audioCtx.sampleRate;
+                log(`AudioContext créé (SR natif: ${actualSampleRate}Hz)`, 'important');
+                console.log('[AudioContext] Native sample rate:', actualSampleRate);
+
+                // Create the main GGWave instance with the REAL sample rate
+                if (gg) {
+                    if (ggInstance !== null) gg.free(ggInstance);
+                    ggInstance = createGGInstance(actualSampleRate);
+                    log(`GGWave TX instance recréée (SR: ${actualSampleRate}Hz)`, 'important');
+                }
             }
             if (audioCtx.state === 'suspended') {
                 await audioCtx.resume();
@@ -733,7 +776,7 @@
 
         async function playWaveform(waveform) {
             const ctx = await ensureAudioCtx();
-            const buffer = ctx.createBuffer(1, waveform.length, CONFIG.SAMPLE_RATE);
+            const buffer = ctx.createBuffer(1, waveform.length, actualSampleRate);
             buffer.copyToChannel(waveform, 0);
 
             const source = ctx.createBufferSource();
@@ -960,11 +1003,16 @@
             dom.previewCanvas.classList.add('active-glow');
 
             try {
-                // 1) Sync beep
-                log('🔔 Signal de synchronisation...');
+                // 1) Extended sync beep sequence to "wake up" the receiver's analyser
+                log('🔔 Signal de synchronisation prolongé...');
+                await playBeep(1000, 0.3);
+                await sleep(200);
                 await playBeep(CONFIG.BEEP_FREQ, CONFIG.BEEP_DURATION);
-                await playBeep(CONFIG.BEEP_FREQ * 1.5, CONFIG.BEEP_DURATION * 0.6);
-                await sleep(400);
+                await sleep(200);
+                await playBeep(CONFIG.BEEP_FREQ * 1.5, CONFIG.BEEP_DURATION);
+                await sleep(200);
+                await playBeep(CONFIG.BEEP_FREQ, CONFIG.BEEP_DURATION);
+                await sleep(600);  // longer pause before data starts
 
                 // 2) Header message
                 const hdr = `HDR:${width}:${height}:${CONFIG.NUM_COLORS}:${numPackets}`;
@@ -1046,12 +1094,12 @@
 
             try {
                 log('Demande d\'accès au microphone...');
+                // Don't force sampleRate in getUserMedia constraints
                 const stream = await navigator.mediaDevices.getUserMedia({
                     audio: {
                         echoCancellation: false,
                         noiseSuppression: false,
-                        autoGainControl: false,
-                        sampleRate: CONFIG.SAMPLE_RATE
+                        autoGainControl: false
                     }
                 });
 
@@ -1062,9 +1110,10 @@
             }
         });
 
-        function startListening(stream) {
+        async function startListening(stream) {
             isListening = true;
             mediaStream = stream;
+            decodeCallCount = 0;
             resetRxState();
             initReceiverCanvas();
 
@@ -1075,76 +1124,137 @@
             showWave(dom.waveAnimRx);
             dom.receiverCanvas.classList.add('active-glow');
 
-            // Show live volume meter
+            // Show live volume meter + FFT
             dom.volumeMeter.classList.remove('hidden');
             dom.volumeLabel.classList.remove('hidden');
+            dom.fftCanvas.classList.remove('hidden');
+            dom.fftLabel.classList.remove('hidden');
 
-            ensureAudioCtx().then(ctx => {
-                const source = ctx.createMediaStreamSource(stream);
-                processorNode = ctx.createScriptProcessor(1024, 1, 1);
+            const ctx = await ensureAudioCtx();
+            const rxSampleRate = ctx.sampleRate;
+            log(`Micro SR réel: ${rxSampleRate}Hz`, 'important');
+            console.log('[RX] AudioContext sampleRate:', rxSampleRate);
 
-                // AnalyserNode for real-time volume meter
-                analyserNode = ctx.createAnalyser();
-                analyserNode.fftSize = 256;
-                analyserNode.smoothingTimeConstant = 0.5;
-                source.connect(analyserNode);
+            // Create DEDICATED RX GGWave instance with the ACTUAL mic sample rate
+            if (ggInstanceRx !== null && gg) {
+                try { gg.free(ggInstanceRx); } catch(e) {}
+            }
+            ggInstanceRx = createGGInstance(rxSampleRate);
+            log(`Instance RX dédiée créée (SR: ${rxSampleRate}Hz)`, 'success');
+            console.log('[RX] Dedicated GGWave RX instance created, id:', ggInstanceRx);
 
-                source.connect(processorNode);
-                processorNode.connect(ctx.destination);
+            sourceNode = ctx.createMediaStreamSource(stream);
+            processorNode = ctx.createScriptProcessor(1024, 1, 1);
 
-                processorNode.onaudioprocess = (e) => {
-                    // Zero output to prevent feedback
-                    const output = e.outputBuffer.getChannelData(0);
-                    for (let i = 0; i < output.length; i++) output[i] = 0;
+            // AnalyserNode for FFT visualizer + volume meter
+            analyserNode = ctx.createAnalyser();
+            analyserNode.fftSize = 512;
+            analyserNode.smoothingTimeConstant = 0.6;
+            sourceNode.connect(analyserNode);
 
-                    // Decode input
-                    const input = new Float32Array(e.inputBuffer.getChannelData(0));
-                    try {
-                        const result = gg.decode(ggInstance, input);
-                        if (result && result.length > 0) {
-                            onMessageDecoded(new Uint8Array(result));
-                        }
-                    } catch (err) {
-                        // Decode errors are normal during noise
+            sourceNode.connect(processorNode);
+            processorNode.connect(ctx.destination);
+
+            processorNode.onaudioprocess = (e) => {
+                // Zero output to prevent feedback
+                const output = e.outputBuffer.getChannelData(0);
+                for (let i = 0; i < output.length; i++) output[i] = 0;
+
+                // Feed audio samples to the DEDICATED RX instance
+                const input = new Float32Array(e.inputBuffer.getChannelData(0));
+                decodeCallCount++;
+
+                try {
+                    const result = gg.decode(ggInstanceRx, input);
+                    if (result && result.length > 0) {
+                        // === DEBUG: Signal detected! ===
+                        const decoded = new Uint8Array(result);
+                        console.log('🎉 PAQUET REÇU!', {
+                            length: decoded.length,
+                            firstBytes: Array.from(decoded.slice(0, 20)),
+                            asText: new TextDecoder().decode(decoded).substring(0, 50),
+                            decodeCallCount: decodeCallCount
+                        });
+                        log(`🎉 Signal détecté! (${decoded.length} octets, après ${decodeCallCount} appels decode)`, 'success');
+
+                        // Visual feedback: border turns yellow on first detection
+                        dom.receiverCanvas.style.borderColor = '#ffff00';
+                        dom.receiverCanvas.style.boxShadow = '0 0 30px rgba(255,255,0,0.5)';
+
+                        onMessageDecoded(decoded);
                     }
-                };
-
-                // Start live volume meter animation loop
-                const volBuffer = new Uint8Array(analyserNode.frequencyBinCount);
-                function updateVolumeMeter() {
-                    if (!isListening) return;
-                    analyserNode.getByteFrequencyData(volBuffer);
-                    let sum = 0;
-                    for (let i = 0; i < volBuffer.length; i++) sum += volBuffer[i];
-                    const avg = sum / volBuffer.length;
-                    const pct = Math.min(100, Math.round((avg / 180) * 100));
-                    dom.volumeFill.style.width = pct + '%';
-                    // Color feedback: green → bright when loud
-                    if (pct > 60) {
-                        dom.volumeFill.style.boxShadow = '0 0 12px var(--green-glow-strong)';
-                    } else {
-                        dom.volumeFill.style.boxShadow = '0 0 6px var(--green-glow)';
+                } catch (err) {
+                    // Log occasional decode errors for debugging
+                    if (decodeCallCount % 500 === 0) {
+                        console.log('[RX] decode call #' + decodeCallCount + ', no signal yet');
                     }
-                    volumeAnimFrame = requestAnimationFrame(updateVolumeMeter);
                 }
-                updateVolumeMeter();
-            });
+            };
+
+            // Start live FFT visualizer + volume meter animation loop
+            const fftCtx = dom.fftCanvas.getContext('2d');
+            const freqBuffer = new Uint8Array(analyserNode.frequencyBinCount);
+            const volBuffer = new Uint8Array(analyserNode.frequencyBinCount);
+
+            function updateVisualizers() {
+                if (!isListening) return;
+
+                // --- FFT Spectrum bars ---
+                analyserNode.getByteFrequencyData(freqBuffer);
+                const cw = dom.fftCanvas.width;
+                const ch = dom.fftCanvas.height;
+                fftCtx.fillStyle = '#000';
+                fftCtx.fillRect(0, 0, cw, ch);
+
+                const barCount = 64;
+                const barW = cw / barCount;
+                const step = Math.floor(freqBuffer.length / barCount);
+                for (let i = 0; i < barCount; i++) {
+                    const val = freqBuffer[i * step];
+                    const barH = (val / 255) * ch;
+                    const intensity = val / 255;
+                    const g = Math.round(100 + 155 * intensity);
+                    fftCtx.fillStyle = `rgb(0, ${g}, ${Math.round(40 * intensity)})`;
+                    fftCtx.fillRect(i * barW, ch - barH, barW - 1, barH);
+                }
+
+                // --- Volume meter ---
+                let sum = 0;
+                for (let i = 0; i < freqBuffer.length; i++) sum += freqBuffer[i];
+                const avg = sum / freqBuffer.length;
+                const pct = Math.min(100, Math.round((avg / 140) * 100));
+                dom.volumeFill.style.width = pct + '%';
+                if (pct > 50) {
+                    dom.volumeFill.style.boxShadow = '0 0 12px var(--green-glow-strong)';
+                } else {
+                    dom.volumeFill.style.boxShadow = '0 0 6px var(--green-glow)';
+                }
+
+                volumeAnimFrame = requestAnimationFrame(updateVisualizers);
+            }
+            updateVisualizers();
 
             log('🎤 Écoute active — micro connecté', 'important');
+            log(`⚡ Decode appelé chaque 1024 samples (~${(1024/rxSampleRate*1000).toFixed(1)}ms)`);
             setStatus('Écoute en cours...');
         }
 
         function stopListening() {
             isListening = false;
+            console.log(`[RX] Stopping. Total decode calls: ${decodeCallCount}`);
 
-            // Stop volume meter animation
+            // Stop visualizer animation
             if (volumeAnimFrame) {
                 cancelAnimationFrame(volumeAnimFrame);
                 volumeAnimFrame = null;
             }
             if (analyserNode) {
-                analyserNode.disconnect();
+                try { analyserNode.disconnect(); } catch(e) {}
                 analyserNode = null;
+            }
+            if (sourceNode) {
+                try { sourceNode.disconnect(); } catch(e) {}
+                sourceNode = null;
             }
             if (processorNode) {
                 processorNode.disconnect();
@@ -1155,21 +1265,31 @@
                 mediaStream.getTracks().forEach(t => t.stop());
                 mediaStream = null;
             }
+            // Free dedicated RX instance
+            if (ggInstanceRx !== null && gg) {
+                try { gg.free(ggInstanceRx); } catch(e) {}
+                ggInstanceRx = null;
+            }
 
             dom.btnListen.textContent = '🎤 ÉCOUTER';
             dom.btnListen.classList.remove('stop');
             hideWave(dom.waveAnimRx);
             dom.receiverCanvas.classList.remove('active-glow');
+            dom.receiverCanvas.style.borderColor = '';
+            dom.receiverCanvas.style.boxShadow = '';
             dom.volumeMeter.classList.add('hidden');
             dom.volumeLabel.classList.add('hidden');
             dom.volumeFill.style.width = '0%';
+            dom.fftCanvas.classList.add('hidden');
+            dom.fftLabel.classList.add('hidden');
 
-            log('Écoute arrêtée.', 'important');
+            log(`Écoute arrêtée. (${decodeCallCount} appels decode)`, 'important');
             setStatus('Écoute arrêtée');
         }
 
         function onMessageDecoded(data) {
             const text = new TextDecoder('utf-8').decode(data);
+            console.log('[RX] Message decoded:', text.substring(0, 80), '(len=' + data.length + ')');
 
             // ── HDR message ──
             if (text.startsWith('HDR:')) {
@@ -1186,9 +1306,11 @@
                 rxState.totalPackets = parseInt(parts[4]);
                 rxState.started = true;
 
-                // Setup canvas
+                // Setup canvas + visual feedback (border green = header received)
                 dom.receiverCanvas.width = rxState.width;
                 dom.receiverCanvas.height = rxState.height;
+                dom.receiverCanvas.style.borderColor = '#00ff41';
+                dom.receiverCanvas.style.boxShadow = '0 0 30px rgba(0,255,65,0.6)';
                 const ctx = dom.receiverCanvas.getContext('2d');
                 ctx.fillStyle = '#000';
                 ctx.fillRect(0, 0, rxState.width, rxState.height);
@@ -1317,4 +1439,3 @@
     </script>
 </body>
 </html>
-
