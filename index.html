@@ -986,6 +986,46 @@
         });
 
         // ─── TRANSMISSION ────────────────────────────────────
+
+        // Safe encode wrapper with full debug logging
+        function safeEncode(payload) {
+            if (!gg || ggInstance === null) {
+                throw new Error('GGWave non initialisé. Appelez ensureAudioCtx() d\'abord.');
+            }
+
+            console.log('[TX] Encoding payload:', {
+                length: payload.length,
+                preview: payload.substring(0, 60),
+                instanceId: ggInstance,
+                protocolId: protocolId,
+                protocolType: typeof protocolId,
+                volume: CONFIG.VOLUME
+            });
+
+            // Try encoding with the protocol enum first, fallback to numeric IDs
+            let waveform = null;
+            const attempts = [
+                { id: protocolId, label: 'configured protocol' },
+                { id: 1, label: 'numeric 1 (audible fast)' },
+                { id: 0, label: 'numeric 0 (audible normal)' },
+                { id: 2, label: 'numeric 2 (audible fastest)' },
+            ];
+
+            for (const attempt of attempts) {
+                try {
+                    waveform = gg.encode(ggInstance, payload, attempt.id, CONFIG.VOLUME);
+                    if (waveform && waveform.length > 0) {
+                        console.log(`[TX] Encode SUCCESS with ${attempt.label}, waveform length: ${waveform.length}`);
+                        return new Float32Array(waveform);
+                    }
+                } catch (e) {
+                    console.warn(`[TX] Encode failed with ${attempt.label}:`, e);
+                }
+            }
+
+            throw new Error(`Encode échoué pour toutes les tentatives de protocole (payload: ${payload.length} chars)`);
+        }
+
         dom.btnTransmit.addEventListener('click', async () => {
             if (!imagePayload || isTransmitting || !gg) return;
 
@@ -997,12 +1037,35 @@
             const { binaryData, totalLength, width, height } = imagePayload;
             const numPackets = Math.ceil(totalLength / CONFIG.CHUNK_SIZE);
 
+            // Debug: verify image data
+            console.log('[TX] Image payload:', {
+                width, height,
+                totalLength,
+                numPackets,
+                binaryDataType: binaryData?.constructor?.name,
+                firstBytes: binaryData ? Array.from(binaryData.slice(0, 10)) : 'NULL'
+            });
+
+            if (!binaryData || totalLength === 0) {
+                log('ERREUR: Données image vides!', 'error');
+                isTransmitting = false;
+                dom.btnTransmit.disabled = false;
+                return;
+            }
+
             log('═══ DÉBUT DE LA TRANSMISSION ═══', 'important');
             setStatus('Transmission en cours...');
             showWave(dom.waveAnimTx);
             dom.previewCanvas.classList.add('active-glow');
 
             try {
+                // 0) Ensure AudioContext + GGWave instance are ready
+                await ensureAudioCtx();
+                if (ggInstance === null) {
+                    throw new Error('GGWave TX instance non créée après AudioContext init');
+                }
+                log(`TX prêt (instance: ${ggInstance}, SR: ${actualSampleRate}Hz)`);
+
                 // 1) Extended sync beep sequence to "wake up" the receiver's analyser
                 log('🔔 Signal de synchronisation prolongé...');
                 await playBeep(1000, 0.3);
@@ -1016,9 +1079,9 @@
 
                 // 2) Header message
                 const hdr = `HDR:${width}:${height}:${CONFIG.NUM_COLORS}:${numPackets}`;
-                log(`→ Header: ${hdr}`);
-                const hdrWav = gg.encode(ggInstance, hdr, protocolId, CONFIG.VOLUME);
-                await playWaveform(new Float32Array(hdrWav));
+                log(`→ Header: ${hdr} (${hdr.length} chars)`);
+                const hdrWav = safeEncode(hdr);
+                await playWaveform(hdrWav);
                 await sleep(CONFIG.INTER_PACKET_DELAY);
 
                 // 3) Data packets
@@ -1028,10 +1091,11 @@
                     const chunk = binaryData.slice(start, end);
                     const b64 = toBase64(chunk);
 
+                    console.log(`[TX] Packet ${i+1}/${numPackets}: chunk=${chunk.length}B, b64=${b64.length} chars`);
                     log(`→ Paquet ${i + 1}/${numPackets} (${chunk.length} oct → ${b64.length} b64)`);
 
-                    const wav = gg.encode(ggInstance, b64, protocolId, CONFIG.VOLUME);
-                    await playWaveform(new Float32Array(wav));
+                    const wav = safeEncode(b64);
+                    await playWaveform(wav);
 
                     const pct = ((i + 1) / numPackets * 100).toFixed(0);
                     dom.progressFill.style.width = pct + '%';
@@ -1042,8 +1106,8 @@
 
                 // 4) End marker
                 log('→ Marqueur END');
-                const endWav = gg.encode(ggInstance, 'END', protocolId, CONFIG.VOLUME);
-                await playWaveform(new Float32Array(endWav));
+                const endWav = safeEncode('END');
+                await playWaveform(endWav);
 
                 dom.progressFill.style.width = '100%';
                 dom.progressText.textContent = '100% — Transmission complète ✅';
@@ -1051,7 +1115,10 @@
                 setStatus('Transmission terminée ✅');
 
             } catch (err) {
-                log(`ERREUR de transmission: ${err.message}`, 'error');
+                // Embind/WASM errors are often strings, not Error objects
+                const errMsg = (err && err.message) ? err.message : String(err);
+                log(`ERREUR de transmission: ${errMsg}`, 'error');
+                console.error('[TX] Full error:', err);
                 setStatus('Erreur de transmission');
             }
 
