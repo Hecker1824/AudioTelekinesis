@@ -393,6 +393,39 @@
             box-shadow: 0 0 4px var(--green-glow);
         }
 
+        /* ===== LIVE VOLUME METER ===== */
+        .volume-meter {
+            width: 100%;
+            height: 10px;
+            background: rgba(0, 255, 65, 0.06);
+            border: 1px solid rgba(0, 255, 65, 0.25);
+            border-radius: 3px;
+            margin: 8px 0;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .volume-meter.hidden { display: none; }
+
+        .volume-meter-fill {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, var(--green-dim), var(--green), var(--green-bright));
+            box-shadow: 0 0 8px var(--green-glow);
+            transition: width 0.06s linear;
+            border-radius: 2px;
+        }
+
+        .volume-label {
+            font-size: 0.65rem;
+            color: var(--text-dim);
+            text-align: center;
+            margin-bottom: 2px;
+            letter-spacing: 1px;
+        }
+
+        .volume-label.hidden { display: none; }
+
         /* ===== KEYFRAMES ===== */
         @keyframes fadeIn {
             from { opacity: 0; }
@@ -504,6 +537,12 @@
 
         <div class="info-text" id="receiver-info">En attente d'un signal...</div>
 
+        <!-- Live microphone volume meter -->
+        <div class="volume-label hidden" id="volume-label">🎙 NIVEAU MICRO</div>
+        <div class="volume-meter hidden" id="volume-meter">
+            <div class="volume-meter-fill" id="volume-meter-fill"></div>
+        </div>
+
         <!-- Sound wave animation -->
         <div class="wave-anim hidden" id="wave-anim-rx"></div>
 
@@ -564,6 +603,9 @@
             rxProgressFill:  document.getElementById('rx-progress-fill'),
             rxProgressText:  document.getElementById('rx-progress-text'),
             consoleLog:      document.getElementById('console-log'),
+            volumeMeter:     document.getElementById('volume-meter'),
+            volumeFill:      document.getElementById('volume-meter-fill'),
+            volumeLabel:     document.getElementById('volume-label'),
         };
 
         // ─── STATE ────────────────────────────────────────────
@@ -576,6 +618,8 @@
         let mediaStream = null;
         let processorNode = null;
         let protocolId = 0;
+        let analyserNode = null;
+        let volumeAnimFrame = null;
 
         // ─── LOGGING ─────────────────────────────────────────
         function log(msg, type = '') {
@@ -788,8 +832,9 @@
         }
 
         function processImage(img) {
-            const scale = CONFIG.TARGET_WIDTH / img.width;
-            const w = CONFIG.TARGET_WIDTH;
+            // Smart resize: downscale to TARGET_WIDTH if larger, keep original if smaller
+            const w = img.width > CONFIG.TARGET_WIDTH ? CONFIG.TARGET_WIDTH : img.width;
+            const scale = w / img.width;
             const h = Math.round(img.height * scale);
 
             // Resize via offscreen canvas
@@ -1030,9 +1075,19 @@
             showWave(dom.waveAnimRx);
             dom.receiverCanvas.classList.add('active-glow');
 
+            // Show live volume meter
+            dom.volumeMeter.classList.remove('hidden');
+            dom.volumeLabel.classList.remove('hidden');
+
             ensureAudioCtx().then(ctx => {
                 const source = ctx.createMediaStreamSource(stream);
                 processorNode = ctx.createScriptProcessor(1024, 1, 1);
+
+                // AnalyserNode for real-time volume meter
+                analyserNode = ctx.createAnalyser();
+                analyserNode.fftSize = 256;
+                analyserNode.smoothingTimeConstant = 0.5;
+                source.connect(analyserNode);
 
                 source.connect(processorNode);
                 processorNode.connect(ctx.destination);
@@ -1053,6 +1108,26 @@
                         // Decode errors are normal during noise
                     }
                 };
+
+                // Start live volume meter animation loop
+                const volBuffer = new Uint8Array(analyserNode.frequencyBinCount);
+                function updateVolumeMeter() {
+                    if (!isListening) return;
+                    analyserNode.getByteFrequencyData(volBuffer);
+                    let sum = 0;
+                    for (let i = 0; i < volBuffer.length; i++) sum += volBuffer[i];
+                    const avg = sum / volBuffer.length;
+                    const pct = Math.min(100, Math.round((avg / 180) * 100));
+                    dom.volumeFill.style.width = pct + '%';
+                    // Color feedback: green → bright when loud
+                    if (pct > 60) {
+                        dom.volumeFill.style.boxShadow = '0 0 12px var(--green-glow-strong)';
+                    } else {
+                        dom.volumeFill.style.boxShadow = '0 0 6px var(--green-glow)';
+                    }
+                    volumeAnimFrame = requestAnimationFrame(updateVolumeMeter);
+                }
+                updateVolumeMeter();
             });
 
             log('🎤 Écoute active — micro connecté', 'important');
@@ -1062,6 +1137,15 @@
         function stopListening() {
             isListening = false;
 
+            // Stop volume meter animation
+            if (volumeAnimFrame) {
+                cancelAnimationFrame(volumeAnimFrame);
+                volumeAnimFrame = null;
+            }
+            if (analyserNode) {
+                analyserNode.disconnect();
+                analyserNode = null;
+            }
             if (processorNode) {
                 processorNode.disconnect();
                 processorNode.onaudioprocess = null;
@@ -1076,6 +1160,9 @@
             dom.btnListen.classList.remove('stop');
             hideWave(dom.waveAnimRx);
             dom.receiverCanvas.classList.remove('active-glow');
+            dom.volumeMeter.classList.add('hidden');
+            dom.volumeLabel.classList.add('hidden');
+            dom.volumeFill.style.width = '0%';
 
             log('Écoute arrêtée.', 'important');
             setStatus('Écoute arrêtée');
@@ -1230,3 +1317,4 @@
     </script>
 </body>
 </html>
+
