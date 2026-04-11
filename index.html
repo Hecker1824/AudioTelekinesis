@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AudioTelekinesis — Custom Protocol</title>
-    <meta name="description" content="Transmettez des images via des ondes sonores audibles avec un protocole FFT maison">
+    <title>AudioTelekinesis — Acoustic Protocol v4</title>
+    <meta name="description" content="Transmission d'images par fréquences acoustiques pures">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet">
@@ -38,527 +38,123 @@
             overflow-x: hidden;
         }
 
-        /* Scanline overlay */
         body::after {
-            content: '';
-            position: fixed;
-            inset: 0;
-            pointer-events: none;
-            z-index: 9999;
-            background: repeating-linear-gradient(
-                0deg,
-                transparent 0px,
-                transparent 2px,
-                rgba(0, 0, 0, 0.08) 2px,
-                rgba(0, 0, 0, 0.08) 4px
-            );
+            content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 9999;
+            background: repeating-linear-gradient(0deg, transparent 0px, transparent 2px, rgba(0, 0, 0, 0.08) 2px, rgba(0, 0, 0, 0.08) 4px);
         }
-
-        /* CRT vignette */
         body::before {
-            content: '';
-            position: fixed;
-            inset: 0;
-            pointer-events: none;
-            z-index: 9998;
+            content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 9998;
             background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,0.5) 100%);
         }
 
-        /* ===== HEADER ===== */
-        header {
-            text-align: center;
-            margin-bottom: 30px;
-            animation: fadeInDown 0.8s ease-out;
-        }
+        header { text-align: center; margin-bottom: 30px; animation: fadeInDown 0.8s ease-out; }
+        h1 { font-family: 'VT323', monospace; font-size: 3.2rem; letter-spacing: 8px; text-shadow: 0 0 10px var(--green-glow-strong), 0 0 30px var(--green-glow); }
+        .subtitle { font-family: 'Share Tech Mono', monospace; font-size: 0.9rem; color: var(--text-dim); letter-spacing: 6px; margin-top: 6px; }
+        .status-line { font-size: 0.75rem; color: var(--green-dim); margin-top: 10px; opacity: 0.7; }
+        .status-line .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 6px var(--green); margin-right: 6px; vertical-align: middle; animation: blink 1.5s infinite; }
 
-        h1 {
-            font-family: 'VT323', monospace;
-            font-size: 3.2rem;
-            letter-spacing: 8px;
-            color: var(--green);
-            text-shadow:
-                0 0 10px var(--green-glow-strong),
-                0 0 30px var(--green-glow),
-                0 0 60px rgba(0, 255, 65, 0.15);
-            animation: textGlow 3s ease-in-out infinite alternate;
-        }
+        .mode-select { display: flex; gap: 16px; margin-bottom: 30px; animation: fadeInUp 0.8s ease-out 0.2s both; }
+        .mode-btn { background: transparent; border: 1.5px solid var(--border); color: var(--green); font-family: 'VT323', monospace; font-size: 1.4rem; padding: 12px 28px; cursor: pointer; letter-spacing: 2px; transition: all 0.3s ease; position: relative; overflow: hidden; z-index: 10; }
+        .mode-btn:hover { border-color: var(--green); box-shadow: 0 0 15px var(--green-glow), inset 0 0 15px var(--green-glow); }
+        .mode-btn.active { background: var(--green); color: #000; box-shadow: 0 0 20px var(--green-glow-strong); }
 
-        .subtitle {
-            font-family: 'Share Tech Mono', monospace;
-            font-size: 0.9rem;
-            color: var(--text-dim);
-            letter-spacing: 6px;
-            margin-top: 6px;
-        }
-
-        .status-line {
-            font-size: 0.75rem;
-            color: var(--green-dim);
-            margin-top: 10px;
-            opacity: 0.7;
-        }
-
-        .status-line .dot {
-            display: inline-block;
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: var(--green);
-            box-shadow: 0 0 6px var(--green);
-            margin-right: 6px;
-            vertical-align: middle;
-            animation: blink 1.5s ease-in-out infinite;
-        }
-
-        /* ===== MODE SELECTION ===== */
-        .mode-select {
-            display: flex;
-            gap: 16px;
-            margin-bottom: 30px;
-            animation: fadeInUp 0.8s ease-out 0.2s both;
-        }
-
-        .mode-btn {
-            background: transparent;
-            border: 1.5px solid var(--border);
-            color: var(--green);
-            font-family: 'VT323', monospace;
-            font-size: 1.4rem;
-            padding: 12px 28px;
-            cursor: pointer;
-            letter-spacing: 2px;
-            transition: all 0.3s ease;
-            position: relative;
-            overflow: hidden;
-        }
-
-        .mode-btn::before {
-            content: '';
-            position: absolute;
-            inset: 0;
-            background: var(--green);
-            opacity: 0;
-            transition: opacity 0.3s ease;
-        }
-
-        .mode-btn:hover {
-            border-color: var(--green);
-            box-shadow: 0 0 15px var(--green-glow), inset 0 0 15px var(--green-glow);
-            text-shadow: 0 0 8px var(--green);
-        }
-
-        .mode-btn:hover::before {
-            opacity: 0.06;
-        }
-
-        .mode-btn.active {
-            background: var(--green);
-            color: #000;
-            text-shadow: none;
-            box-shadow: 0 0 20px var(--green-glow-strong);
-        }
-
-        .mode-btn.active::before { display: none; }
-
-        /* ===== PANELS ===== */
-        .panel {
-            width: 100%;
-            max-width: 500px;
-            background: var(--bg-panel);
-            border: 1px solid var(--border);
-            border-radius: 4px;
-            padding: 24px;
-            margin-bottom: 20px;
-            box-shadow: 0 0 20px rgba(0, 255, 65, 0.08);
-            animation: fadeIn 0.5s ease-out;
-        }
-
+        .panel { width: 100%; max-width: 500px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 4px; padding: 24px; margin-bottom: 20px; box-shadow: 0 0 20px rgba(0, 255, 65, 0.08); animation: fadeIn 0.5s ease-out; position: relative; z-index: 10;}
         .panel.hidden { display: none; }
+        .panel-title { font-family: 'VT323', monospace; font-size: 1.3rem; letter-spacing: 3px; color: var(--green-bright); text-align: center; margin-bottom: 20px; padding-bottom: 10px; border-bottom: 1px solid rgba(0,255,65,0.15); }
 
-        .panel-title {
-            font-family: 'VT323', monospace;
-            font-size: 1.3rem;
-            letter-spacing: 3px;
-            color: var(--green-bright);
-            text-align: center;
-            margin-bottom: 20px;
-            padding-bottom: 10px;
-            border-bottom: 1px solid rgba(0,255,65,0.15);
-        }
+        .file-input-wrapper { text-align: center; margin-bottom: 16px; }
+        .file-input-wrapper input[type="file"] { display: none; }
+        .file-label { display: inline-block; border: 1.5px dashed var(--border); color: var(--green); padding: 14px 30px; cursor: pointer; transition: all 0.3s; }
+        .file-label:hover { background: rgba(0, 255, 65, 0.06); box-shadow: 0 0 15px var(--green-glow); border-style: solid; }
 
-        /* ===== FILE INPUT ===== */
-        .file-input-wrapper {
-            text-align: center;
-            margin-bottom: 16px;
-        }
+        .canvas-wrapper { text-align: center; margin: 16px 0; }
+        .canvas-wrapper canvas { display: block; margin: 0 auto; border: 2px solid var(--green); box-shadow: 0 0 20px var(--green-glow); image-rendering: pixelated; background: #000; max-width: 100%; }
+        .canvas-wrapper canvas.active-glow { animation: canvasGlow 1.5s infinite alternate; }
+        .canvas-scaled { width: 320px !important; height: auto !important; }
 
-        .file-input-wrapper input[type="file"] {
-            display: none;
-        }
-
-        .file-label {
-            display: inline-block;
-            background: transparent;
-            border: 1.5px dashed var(--border);
-            color: var(--green);
-            font-family: 'Share Tech Mono', monospace;
-            font-size: 0.95rem;
-            padding: 14px 30px;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            letter-spacing: 1px;
-        }
-
-        .file-label:hover {
-            background: rgba(0, 255, 65, 0.06);
-            border-style: solid;
-            box-shadow: 0 0 15px var(--green-glow);
-        }
-
-        /* ===== CANVAS ===== */
-        .canvas-wrapper {
-            text-align: center;
-            margin: 16px 0;
-            position: relative;
-        }
-
-        .canvas-wrapper canvas {
-            display: block;
-            margin: 0 auto;
-            border: 2px solid var(--green);
-            box-shadow: 0 0 20px var(--green-glow), inset 0 0 10px rgba(0,255,65,0.05);
-            image-rendering: pixelated;
-            image-rendering: crisp-edges;
-            background: #000;
-            max-width: 100%;
-        }
-
-        .canvas-wrapper canvas.active-glow {
-            animation: canvasGlow 1.5s ease-in-out infinite alternate;
-        }
-
-        .canvas-scaled {
-            width: 320px !important;
-            height: auto !important;
-        }
-
-        /* ===== INFO TEXT ===== */
-        .info-text {
-            font-size: 0.8rem;
-            color: var(--text-dim);
-            text-align: center;
-            margin: 10px 0;
-            min-height: 1.2em;
-        }
-
+        .info-text { font-size: 0.8rem; color: var(--text-dim); text-align: center; margin: 10px 0; min-height: 1.2em; }
         .info-text.success { color: var(--green-bright); }
 
-        /* ===== ACTION BUTTONS ===== */
-        .action-btn {
-            display: block;
-            width: 100%;
-            background: transparent;
-            border: 2px solid var(--green);
-            color: var(--green);
-            font-family: 'VT323', monospace;
-            font-size: 1.5rem;
-            padding: 14px;
-            cursor: pointer;
-            letter-spacing: 3px;
-            margin-top: 16px;
-            transition: all 0.3s ease;
-            text-shadow: 0 0 6px var(--green-glow);
-        }
+        .action-btn { display: block; width: 100%; background: transparent; border: 2px solid var(--green); color: var(--green); font-family: 'VT323', monospace; font-size: 1.5rem; padding: 14px; cursor: pointer; letter-spacing: 3px; margin-top: 16px; transition: all 0.3s ease; text-shadow: 0 0 6px var(--green-glow); }
+        .action-btn:hover:not(:disabled) { background: rgba(0, 255, 65, 0.1); box-shadow: 0 0 20px var(--green-glow-strong); }
+        .action-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+        .action-btn.stop { border-color: #ff4444; color: #ff4444; text-shadow: 0 0 6px rgba(255, 68, 68, 0.4); }
 
-        .action-btn:hover:not(:disabled) {
-            background: rgba(0, 255, 65, 0.1);
-            box-shadow: 0 0 20px var(--green-glow-strong);
-        }
+        .progress-wrapper { width: 100%; height: 14px; background: rgba(0, 255, 65, 0.05); border: 1px solid var(--border); border-radius: 2px; margin-top: 14px; overflow: hidden; position: relative; }
+        .progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--green-dim), var(--green)); box-shadow: 0 0 10px var(--green-glow); transition: width 0.1s linear; }
 
-        .action-btn:active:not(:disabled) {
-            transform: scale(0.98);
-        }
-
-        .action-btn:disabled {
-            opacity: 0.35;
-            cursor: not-allowed;
-        }
-
-        .action-btn.stop {
-            border-color: #ff4444;
-            color: #ff4444;
-            text-shadow: 0 0 6px rgba(255, 68, 68, 0.4);
-        }
-
-        .action-btn.stop:hover {
-            background: rgba(255, 68, 68, 0.1);
-            box-shadow: 0 0 20px rgba(255, 68, 68, 0.3);
-        }
-
-        /* ===== PROGRESS BAR ===== */
-        .progress-wrapper {
-            width: 100%;
-            height: 14px;
-            background: rgba(0, 255, 65, 0.05);
-            border: 1px solid var(--border);
-            border-radius: 2px;
-            margin-top: 14px;
-            overflow: hidden;
-            position: relative;
-        }
-
-        .progress-fill {
-            height: 100%;
-            width: 0%;
-            background: linear-gradient(90deg, var(--green-dim), var(--green));
-            box-shadow: 0 0 10px var(--green-glow);
-            transition: width 0.1s linear;
-            position: relative;
-        }
-
-        .progress-fill::after {
-            content: '';
-            position: absolute;
-            right: 0;
-            top: 0;
-            width: 30px;
-            height: 100%;
-            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.3));
-            animation: progressShine 1.5s ease-in-out infinite;
-        }
-
-        .progress-text {
-            font-size: 0.75rem;
-            color: var(--text-dim);
-            text-align: center;
-            margin-top: 4px;
-        }
-
-        /* ===== TERMINAL LOG ===== */
-        .terminal {
-            width: 100%;
-            max-width: 500px;
-            background: rgba(0, 10, 0, 0.7);
-            border: 1px solid var(--border);
-            border-radius: 4px;
-            padding: 12px;
-            max-height: 220px;
-            overflow-y: auto;
-            font-size: 0.72rem;
-            line-height: 1.5;
-            animation: fadeInUp 0.8s ease-out 0.4s both;
-        }
-
+        .terminal { width: 100%; max-width: 500px; background: rgba(0, 10, 0, 0.7); border: 1px solid var(--border); border-radius: 4px; padding: 12px; max-height: 220px; overflow-y: auto; font-size: 0.72rem; line-height: 1.5; animation: fadeInUp 0.8s ease-out 0.4s both; position: relative; z-index: 10;}
         .terminal::-webkit-scrollbar { width: 6px; }
-        .terminal::-webkit-scrollbar-track { background: rgba(0,255,65,0.03); }
         .terminal::-webkit-scrollbar-thumb { background: var(--green-dim); border-radius: 3px; }
+        .log-line { color: var(--text-dim); }
+        .log-line.important { color: var(--green); }
+        .log-line.error { color: #ff6666; }
+        .log-line.success { color: var(--green-bright); }
+        .terminal-label { font-family: 'VT323', monospace; font-size: 0.85rem; color: var(--text-dim); margin-bottom: 6px; }
 
-        .terminal .log-line {
-            color: var(--text-dim);
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            animation: logEntry 0.3s ease-out;
-        }
+        .volume-meter { width: 100%; height: 10px; background: rgba(0, 255, 65, 0.06); border: 1px solid rgba(0, 255, 65, 0.25); border-radius: 3px; margin: 8px 0; }
+        .volume-meter-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--green-dim), var(--green), var(--green-bright)); transition: width 0.06s linear; }
+        .volume-label { font-size: 0.65rem; color: var(--text-dim); text-align: center; margin-bottom: 2px; }
 
-        .terminal .log-line.important { color: var(--green); }
-        .terminal .log-line.error { color: #ff6666; }
-        .terminal .log-line.success { color: var(--green-bright); }
-
-        .terminal-label {
-            font-family: 'VT323', monospace;
-            font-size: 0.85rem;
-            color: var(--text-dim);
-            margin-bottom: 6px;
-            letter-spacing: 2px;
-        }
-
-        /* ===== WAVE ANIMATION ===== */
-        .wave-anim {
-            display: flex;
-            justify-content: center;
-            align-items: flex-end;
-            height: 30px;
-            gap: 3px;
-            margin: 12px 0;
-        }
-
-        .wave-anim.hidden { display: none; }
-
-        .wave-bar {
-            width: 4px;
-            background: var(--green);
-            border-radius: 2px;
-            animation: waveBar 0.8s ease-in-out infinite alternate;
-            box-shadow: 0 0 4px var(--green-glow);
-        }
-
-        /* ===== LIVE VOLUME METER ===== */
-        .volume-meter {
-            width: 100%;
-            height: 10px;
-            background: rgba(0, 255, 65, 0.06);
-            border: 1px solid rgba(0, 255, 65, 0.25);
-            border-radius: 3px;
-            margin: 8px 0;
-            overflow: hidden;
-            position: relative;
-        }
-
-        .volume-meter.hidden { display: none; }
-
-        .volume-meter-fill {
-            height: 100%;
-            width: 0%;
-            background: linear-gradient(90deg, var(--green-dim), var(--green), var(--green-bright));
-            box-shadow: 0 0 8px var(--green-glow);
-            transition: width 0.06s linear;
-            border-radius: 2px;
-        }
-
-        .volume-label {
-            font-size: 0.65rem;
-            color: var(--text-dim);
-            text-align: center;
-            margin-bottom: 2px;
-            letter-spacing: 1px;
-        }
-
-        .volume-label.hidden { display: none; }
-
-        /* ===== KEYFRAMES ===== */
-        @keyframes fadeIn {
-            from { opacity: 0; }
-            to { opacity: 1; }
-        }
-
-        @keyframes fadeInDown {
-            from { opacity: 0; transform: translateY(-20px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-
-        @keyframes fadeInUp {
-            from { opacity: 0; transform: translateY(20px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-
-        @keyframes textGlow {
-            from { text-shadow: 0 0 10px var(--green-glow-strong), 0 0 30px var(--green-glow); }
-            to { text-shadow: 0 0 15px var(--green-glow-strong), 0 0 40px var(--green-glow), 0 0 80px rgba(0,255,65,0.1); }
-        }
-
-        @keyframes blink {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.3; }
-        }
-
-        @keyframes canvasGlow {
-            from { box-shadow: 0 0 20px var(--green-glow), inset 0 0 10px rgba(0,255,65,0.05); }
-            to { box-shadow: 0 0 35px var(--green-glow-strong), inset 0 0 15px rgba(0,255,65,0.1); }
-        }
-
-        @keyframes waveBar {
-            0% { height: 5px; }
-            100% { height: 28px; }
-        }
-
-        @keyframes progressShine {
-            0%, 100% { opacity: 0; }
-            50% { opacity: 1; }
-        }
-
-        @keyframes logEntry {
-            from { opacity: 0; transform: translateX(-10px); }
-            to { opacity: 1; transform: translateX(0); }
-        }
-
-        /* ===== RESPONSIVE ===== */
-        @media (max-width: 540px) {
-            h1 { font-size: 2rem; letter-spacing: 4px; }
-            .subtitle { font-size: 0.7rem; letter-spacing: 3px; }
-            .mode-select { flex-direction: column; gap: 10px; }
-            .mode-btn { font-size: 1.1rem; }
-            .panel { padding: 16px; }
-            .canvas-scaled { width: 260px !important; }
-        }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes fadeInDown { from { opacity: 0; transform: translateY(-20px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+        @keyframes canvasGlow { from { box-shadow: 0 0 20px var(--green-glow), inset 0 0 10px rgba(0,255,65,0.05); } to { box-shadow: 0 0 35px var(--green-glow-strong), inset 0 0 15px rgba(0,255,65,0.1); } }
     </style>
 </head>
 <body>
 
-    <!-- Header -->
     <header>
         <h1>RAW ACOUSTICS</h1>
-        <div class="subtitle">PURE TONE COMMUNICATION PROTOCOL</div>
-        <div class="status-line" id="status-line">
-            <span class="dot" id="status-dot"></span>
-            <span id="status-text">Initialisation...</span>
-        </div>
+        <div class="subtitle">PROTOCOLE NUMÉRIQUE PAR FRÉQUENCES</div>
+        <div class="status-line" id="status-line"><span class="dot" id="status-dot"></span><span id="status-text">Initialisation...</span></div>
     </header>
 
-    <!-- Mode Selection -->
     <div class="mode-select">
         <button class="mode-btn" id="btn-sender">📡 ÉMETTEUR</button>
         <button class="mode-btn" id="btn-receiver">📻 RÉCEPTEUR</button>
     </div>
 
-    <!-- ===== SENDER PANEL ===== -->
+    <!-- SENDER PANEL -->
     <div class="panel hidden" id="sender-panel">
         <div class="panel-title">// MODE ÉMETTEUR</div>
-
         <div class="file-input-wrapper">
             <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp,image/*">
             <label class="file-label" for="file-input" id="file-label">📂 CHOISIR UNE IMAGE</label>
         </div>
-
         <div class="canvas-wrapper" id="preview-wrapper" style="display:none;">
             <canvas id="preview-canvas" class="canvas-scaled"></canvas>
         </div>
-
         <div class="info-text" id="sender-info"></div>
-
-        <!-- Sound wave animation -->
-        <div class="wave-anim hidden" id="wave-anim-tx"></div>
-
-        <button class="action-btn" id="btn-transmit" disabled>🔊 TRANSMETTRE (BIPS PURE)</button>
-
-        <div class="progress-wrapper" style="display:none;" id="progress-wrapper">
-            <div class="progress-fill" id="progress-fill"></div>
-        </div>
-        <div class="progress-text" id="progress-text"></div>
+        <button class="action-btn" id="btn-transmit" disabled>🔊 TRANSMETTRE</button>
+        <div class="progress-wrapper" style="display:none;" id="progress-wrapper"><div class="progress-fill" id="progress-fill"></div></div>
+        <div class="info-text" id="progress-text"></div>
     </div>
 
-    <!-- ===== RECEIVER PANEL ===== -->
+    <!-- RECEIVER PANEL -->
     <div class="panel hidden" id="receiver-panel">
         <div class="panel-title">// MODE RÉCEPTEUR (FFT)</div>
-
         <div class="canvas-wrapper">
             <canvas id="receiver-canvas" class="canvas-scaled" width="320" height="200"></canvas>
         </div>
 
-        <!-- FFT Spectrum Visualizer -->
+        <div class="info-text" id="live-freq" style="font-family:'VT323',monospace; font-size:1.4rem; color:var(--text-dim); margin:10px 0; letter-spacing:1px; text-shadow:0 0 5px rgba(0,0,0,0.5);">
+            En attente de signal...
+        </div>
+        <div class="info-text" id="live-signal-status" style="color:#ffaa00; font-size:0.75rem; margin-bottom:15px; opacity:0.8;"></div>
+
         <div class="volume-label hidden" id="fft-label">🎙 SPECTRE AUDIO (FFT)</div>
         <canvas id="fft-canvas" class="hidden" width="320" height="60" style="display:block;margin:8px auto;border:1px solid rgba(0,255,65,0.3);border-radius:3px;background:#000;"></canvas>
 
-        <div class="info-text" id="receiver-info">En attente d'un signal de calibration...</div>
-
-        <!-- Live microphone volume meter -->
-        <div class="volume-label hidden" id="volume-label">🎙 NIVEAU DB (DOMINANT)</div>
-        <div class="volume-meter hidden" id="volume-meter">
-            <div class="volume-meter-fill" id="volume-meter-fill"></div>
-        </div>
-
-        <!-- Sound wave animation -->
-        <div class="wave-anim hidden" id="wave-anim-rx"></div>
+        <div class="volume-label hidden" id="volume-label">🎙 INTENSITÉ DU PIC MAXIMAL</div>
+        <div class="volume-meter hidden" id="volume-meter"><div class="volume-meter-fill" id="volume-meter-fill"></div></div>
 
         <button class="action-btn" id="btn-listen">🎤 ÉCOUTER</button>
-
-        <div class="progress-wrapper" style="display:none;" id="rx-progress-wrapper">
-            <div class="progress-fill" id="rx-progress-fill"></div>
-        </div>
-        <div class="progress-text" id="rx-progress-text"></div>
+        <div class="progress-wrapper" style="display:none;" id="rx-progress-wrapper"><div class="progress-fill" id="rx-progress-fill"></div></div>
+        <div class="info-text" id="rx-progress-text"></div>
     </div>
 
-    <!-- Terminal Log -->
     <div class="terminal-label">TERMINAL_LOG //</div>
     <div class="terminal" id="console-log"></div>
 
@@ -566,87 +162,60 @@
     (function AudioTelekinesisCustom() {
         'use strict';
 
-        // ─── CONFIGURATION DU PROTOCOLE ──────────────────────────────────
+        // ─── CONFIGURATION DU PROTOCOLE V4 ────────────────────────────────
         const CONFIG = {
-            TARGET_WIDTH: 40,       // Largeur max (40x40 = 1600 pixels pour garder un temps raisonnable)
+            TARGET_WIDTH: 40,       // Image resize logiciel (40px recommandé pour vitesse)
             
-            // Timings (en ms)
-            BEEP_ON_MS: 60,         // Durée d'émission d'un bip pour 1 couleur
-            BEEP_OFF_MS: 50,        // Silence entre les bips (garantit la baisse du signal pour le décodage)
-            HEADER_BEEP_MS: 100,    // Durée des bips systèmes (Sync, Header, etc.)
-            HEADER_BEEP_OFF_MS: 80,
-            SYNC_MS: 1500,          // Long bip initial pour ajuster le seuil de bruit
+            // Timings de transmission (en millisecondes)
+            BEEP_ON_MS: 70,         // Durée d'émission d'un bip (Pixel ou Nibble)
+            GAP_MS: 15,             // Vide avant le prochain bip
+            CLOCK_ON_MS: 40,        // Bip Actif d'horloge intercalé (sépare deux pixels identiques)
+            HEADER_BEEP_MS: 150,    // Durée des signaux systèmes importants (Sync, Start, End)
+            SYNC_MS: 2000,          // Calibration initiale du bruit ambiant
             
-            // Fréquences fixes (en Hz)
+            // Dictionnaire des Fréquences (en Hertz)
             FREQ_SYNC: 1000,
             FREQ_HEADER: 1200,
             FREQ_PIXELS: 1400,
             FREQ_END: 1600,
-            FREQ_DATA_START: 2000,
-            FREQ_DATA_STEP: 150,    // Les 16 couleurs seront mappées de 2000Hz à 4250Hz
-            TOLERANCE: 45,          // Tolérance d'identification (en Hz +/-)
+            FREQ_CLOCK: 1800,       // Intercalaire d'horloge pour "Debounce" naturel
+            FREQ_DATA_START: 2050,  // Plage Data de 2050Hz à 4300Hz
+            FREQ_DATA_STEP: 150,    
+            TOLERANCE: 50,          // Précision de détection (Hz +- tolérance)
             
-            // Audio Web API
-            FFT_SIZE: 2048,         // Taille buffer FFT (bonne résolution vs latence)
-            MIN_DB_THRESHOLD: -75   // Seuil de détection de base
+            // FFT & Détection
+            FFT_SIZE: 2048,         // Bonne résolution sans trop d'overlap temporel
+            SNR_DB: 18,             // SNR: Signal doit dépasser de YY dB le bruit de fond mesuré
+            DEBOUNCE_FRAMES: 3      // Il faut entendre le même son X fois de suite pour le valider
         };
 
-        // Palette 16 couleurs standard
         const PALETTE = [
-            [0, 0, 0],       // 0: Black
-            [0, 0, 170],     // 1: Dark Blue
-            [0, 170, 0],     // 2: Dark Green
-            [0, 170, 170],   // 3: Dark Cyan
-            [170, 0, 0],     // 4: Dark Red
-            [170, 0, 170],   // 5: Dark Magenta
-            [170, 85, 0],    // 6: Brown
-            [170, 170, 170], // 7: Light Gray
-            [85, 85, 85],    // 8: Dark Gray
-            [85, 85, 255],   // 9: Blue
-            [85, 255, 85],   // 10: Green
-            [85, 255, 255],  // 11: Cyan
-            [255, 85, 85],   // 12: Red
-            [255, 85, 255],  // 13: Magenta
-            [255, 255, 85],  // 14: Yellow
-            [255, 255, 255]  // 15: White
+            [0, 0, 0], [0, 0, 170], [0, 170, 0], [0, 170, 170],
+            [170, 0, 0], [170, 0, 170], [170, 85, 0], [170, 170, 170],
+            [85, 85, 85], [85, 85, 255], [85, 255, 85], [85, 255, 255],
+            [255, 85, 85], [255, 85, 255], [255, 255, 85], [255, 255, 255]
         ];
 
-        // ─── DOM REFERENCES ───────────────────────────────────
+        // ─── DOM ──────────────────────────────────────────────────────────
         const dom = {
-            statusDot:       document.getElementById('status-dot'),
-            statusText:      document.getElementById('status-text'),
-            btnSender:       document.getElementById('btn-sender'),
-            btnReceiver:     document.getElementById('btn-receiver'),
-            senderPanel:     document.getElementById('sender-panel'),
-            receiverPanel:   document.getElementById('receiver-panel'),
-            fileInput:       document.getElementById('file-input'),
-            fileLabel:       document.getElementById('file-label'),
-            previewWrapper:  document.getElementById('preview-wrapper'),
-            previewCanvas:   document.getElementById('preview-canvas'),
-            senderInfo:      document.getElementById('sender-info'),
-            waveAnimTx:      document.getElementById('wave-anim-tx'),
-            btnTransmit:     document.getElementById('btn-transmit'),
-            progressWrapper: document.getElementById('progress-wrapper'),
-            progressFill:    document.getElementById('progress-fill'),
-            progressText:    document.getElementById('progress-text'),
-            receiverCanvas:  document.getElementById('receiver-canvas'),
-            receiverInfo:    document.getElementById('receiver-info'),
-            waveAnimRx:      document.getElementById('wave-anim-rx'),
-            btnListen:       document.getElementById('btn-listen'),
-            rxProgressWrap:  document.getElementById('rx-progress-wrapper'),
-            rxProgressFill:  document.getElementById('rx-progress-fill'),
-            rxProgressText:  document.getElementById('rx-progress-text'),
-            consoleLog:      document.getElementById('console-log'),
-            volumeMeter:     document.getElementById('volume-meter'),
-            volumeFill:      document.getElementById('volume-meter-fill'),
-            volumeLabel:     document.getElementById('volume-label'),
-            fftCanvas:       document.getElementById('fft-canvas'),
-            fftLabel:        document.getElementById('fft-label'),
+            statusDot: document.getElementById('status-dot'), statusText: document.getElementById('status-text'),
+            btnSender: document.getElementById('btn-sender'), btnReceiver: document.getElementById('btn-receiver'),
+            senderPanel: document.getElementById('sender-panel'), receiverPanel: document.getElementById('receiver-panel'),
+            fileInput: document.getElementById('file-input'), fileLabel: document.getElementById('file-label'),
+            previewWrapper: document.getElementById('preview-wrapper'), previewCanvas: document.getElementById('preview-canvas'),
+            senderInfo: document.getElementById('sender-info'), btnTransmit: document.getElementById('btn-transmit'),
+            progressWrapper: document.getElementById('progress-wrapper'), progressFill: document.getElementById('progress-fill'), progressText: document.getElementById('progress-text'),
+            receiverCanvas: document.getElementById('receiver-canvas'), 
+            liveFreq: document.getElementById('live-freq'), liveSignalStatus: document.getElementById('live-signal-status'),
+            btnListen: document.getElementById('btn-listen'), rxProgressWrap: document.getElementById('rx-progress-wrapper'),
+            rxProgressFill: document.getElementById('rx-progress-fill'), rxProgressText: document.getElementById('rx-progress-text'),
+            consoleLog: document.getElementById('console-log'), volumeMeter: document.getElementById('volume-meter'),
+            volumeFill: document.getElementById('volume-meter-fill'), volumeLabel: document.getElementById('volume-label'),
+            fftCanvas: document.getElementById('fft-canvas'), fftLabel: document.getElementById('fft-label'),
         };
 
-        // ─── ETAT GLOBAL ──────────────────────────────────────────
         let audioCtx = null;
-        let imagePayload = null;  // Contient width, height, pixels (array 0-15)
+        let imagePayload = null;  
         let isTransmitting = false;
         let isListening = false;
         let mediaStream = null;
@@ -654,643 +223,324 @@
         let animFrame = null;
         let currentAudioSrc = null;
 
-        // ─── UTILITAIRES LOGS ET AFFICHAGE ────────────────────────
         function log(msg, type = '') {
             const line = document.createElement('div');
             line.className = 'log-line' + (type ? ' ' + type : '');
-            const ts = new Date().toLocaleTimeString('fr-FR');
-            line.textContent = `[${ts}] ${msg}`;
+            line.textContent = `[${new Date().toLocaleTimeString('fr-FR')}] ${msg}`;
             dom.consoleLog.appendChild(line);
             dom.consoleLog.scrollTop = dom.consoleLog.scrollHeight;
-            if (type === 'error') console.error(`[Acoustic] ${msg}`);
-            else console.log(`[Acoustic] ${msg}`);
         }
 
-        function setStatus(text) {
-            dom.statusText.textContent = text;
-        }
-
-        function showWave(container) {
-            container.innerHTML = '';
-            for (let i = 0; i < 16; i++) {
-                const bar = document.createElement('div');
-                bar.className = 'wave-bar';
-                bar.style.animationDelay = `${i * 0.06}s`;
-                bar.style.height = `${5 + Math.random() * 20}px`;
-                container.appendChild(bar);
-            }
-            container.classList.remove('hidden');
-        }
-
-        function hideWave(container) {
-            container.classList.add('hidden');
-        }
-
-        async function ensureAudioCtx() {
+        // ─── ASSURER AUDIO CONTEXT (USER GESTURE FIX) ───────────────────
+        function initAudioCtxSync() {
             if (!audioCtx) {
                 audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-                log(`AudioContext initialisé (SR: ${audioCtx.sampleRate}Hz)`, 'important');
+                log(`AudioContext branché (SR: ${audioCtx.sampleRate}Hz)`);
             }
             if (audioCtx.state === 'suspended') {
-                await audioCtx.resume();
+                audioCtx.resume();
             }
-            return audioCtx;
         }
 
-        // ─── TRAITEMENT D'IMAGE (EMETTEUR) ────────────────────────
-        function colorDistance(c1, c2) {
-            return Math.pow(c1[0]-c2[0], 2) + Math.pow(c1[1]-c2[1], 2) + Math.pow(c1[2]-c2[2], 2);
-        }
+        // ─── ENCODAGE IMAGE ──────────────────────────────────────────────
+        function colorDistance(c1, c2) { return Math.pow(c1[0]-c2[0], 2) + Math.pow(c1[1]-c2[1], 2) + Math.pow(c1[2]-c2[2], 2); }
 
         function processImage(img) {
             const w = img.width > CONFIG.TARGET_WIDTH ? CONFIG.TARGET_WIDTH : img.width;
-            const scale = w / img.width;
-            const h = Math.round(img.height * scale);
-
-            const offCanvas = document.createElement('canvas');
-            offCanvas.width = w;
-            offCanvas.height = h;
-            const offCtx = offCanvas.getContext('2d');
+            const h = Math.round(img.height * (w / img.width));
+            const offCtx = document.createElement('canvas').getContext('2d');
+            offCtx.canvas.width = w; offCtx.canvas.height = h;
             offCtx.drawImage(img, 0, 0, w, h);
 
             const rawData = offCtx.getImageData(0, 0, w, h);
             const pixelIndices = [];
             
-            // Preview
-            dom.previewCanvas.width = w;
-            dom.previewCanvas.height = h;
+            dom.previewCanvas.width = w; dom.previewCanvas.height = h;
             const pCtx = dom.previewCanvas.getContext('2d');
             const pImg = pCtx.createImageData(w, h);
 
             for (let i = 0; i < rawData.data.length; i += 4) {
-                const r = rawData.data[i];
-                const g = rawData.data[i+1];
-                const b = rawData.data[i+2];
-                const a = rawData.data[i+3];
-                
-                let bestIdx = 0;
-                
-                if (a < 128) {
-                    bestIdx = 15; // Tranparent rendu comme Blanc
-                } else {
+                const r = rawData.data[i], g = rawData.data[i+1], b = rawData.data[i+2], a = rawData.data[i+3];
+                let bestIdx = 15; // Blanc par défaut pour transparence
+                if (a >= 128) {
                     let bestDist = Infinity;
                     for(let p = 0; p < 16; p++) {
                         const dist = colorDistance([r,g,b], PALETTE[p]);
-                        if (dist < bestDist) {
-                            bestDist = dist;
-                            bestIdx = p;
-                        }
+                        if (dist < bestDist) { bestDist = dist; bestIdx = p; }
                     }
                 }
-                
                 pixelIndices.push(bestIdx);
-                
-                pImg.data[i] = PALETTE[bestIdx][0];
-                pImg.data[i+1] = PALETTE[bestIdx][1];
-                pImg.data[i+2] = PALETTE[bestIdx][2];
-                pImg.data[i+3] = 255;
+                pImg.data[i] = PALETTE[bestIdx][0]; pImg.data[i+1] = PALETTE[bestIdx][1];
+                pImg.data[i+2] = PALETTE[bestIdx][2]; pImg.data[i+3] = 255;
             }
-            
             pCtx.putImageData(pImg, 0, 0);
             dom.previewWrapper.style.display = 'block';
-            
             imagePayload = { width: w, height: h, pixels: pixelIndices };
             
-            // Estimation temps total
-            const headerMs = CONFIG.SYNC_MS + 200 + 100 + 
-                             4 * (CONFIG.HEADER_BEEP_MS + CONFIG.HEADER_BEEP_OFF_MS) + 400;
-            const dataMs = pixelIndices.length * (CONFIG.BEEP_ON_MS + CONFIG.BEEP_OFF_MS);
-            const estSeconds = Math.round((headerMs + dataMs) / 1000);
+            const itemTime = CONFIG.BEEP_ON_MS + CONFIG.GAP_MS + CONFIG.CLOCK_ON_MS + CONFIG.GAP_MS;
+            const dataMs = pixelIndices.length * itemTime;
+            const estSeconds = Math.round((CONFIG.SYNC_MS + dataMs) / 1000);
             
-            dom.senderInfo.textContent = 
-                `${w}×${h} px | Palette fixe 16 couleurs | ${pixelIndices.length} pixels | ~${Math.floor(estSeconds/60)}m ${String(estSeconds%60).padStart(2, '0')}s`;
-
+            dom.senderInfo.textContent = `${w}×${h} px | ${pixelIndices.length} pixels | ~${Math.floor(estSeconds/60)}m ${String(estSeconds%60).padStart(2, '0')}s`;
             dom.btnTransmit.disabled = false;
-            log(`Image prête. ${pixelIndices.length} pixels encodés en indices.`, 'success');
         }
 
-        // ─── EVENEMENTS BOUTONS ────────────────────────
+        // ─── EVENTS BOUTONS PRINCIPAUX ──────────────────────────────────
         dom.btnSender.addEventListener('click', () => {
-            dom.senderPanel.classList.remove('hidden');
-            dom.receiverPanel.classList.add('hidden');
-            dom.btnSender.classList.add('active');
-            dom.btnReceiver.classList.remove('active');
+            initAudioCtxSync();
+            dom.senderPanel.classList.remove('hidden'); dom.receiverPanel.classList.add('hidden');
+            dom.btnSender.classList.add('active'); dom.btnReceiver.classList.remove('active');
             if (isListening) stopListening();
-            log('Mode Émetteur activé', 'important');
-            setStatus('Émetteur — Chargez une image');
         });
 
         dom.btnReceiver.addEventListener('click', () => {
-            dom.receiverPanel.classList.remove('hidden');
-            dom.senderPanel.classList.add('hidden');
-            dom.btnReceiver.classList.add('active');
-            dom.btnSender.classList.remove('active');
-            log('Mode Récepteur FFT activé', 'important');
-            setStatus('Récepteur — Appuyez sur Écouter');
+            initAudioCtxSync();
+            dom.receiverPanel.classList.remove('hidden'); dom.senderPanel.classList.add('hidden');
+            dom.btnReceiver.classList.add('active'); dom.btnSender.classList.remove('active');
             initReceiverCanvas(80, 80);
         });
 
         dom.fileInput.addEventListener('change', (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-            log(`Fichier: ${file.name}`);
-            dom.fileLabel.textContent = `📂 ${file.name}`;
-
+            if (!e.target.files[0]) return;
+            dom.fileLabel.textContent = `📂 ${e.target.files[0].name}`;
             const img = new Image();
-            img.onload = () => { processImage(img); URL.revokeObjectURL(img.src); };
-            img.src = URL.createObjectURL(file);
+            img.onload = () => processImage(img);
+            img.src = URL.createObjectURL(e.target.files[0]);
         });
 
-        // ─── EMISSION GENERATEUR AUDIO (OFFLINE) ────────────────────────
+        // ─── TRANSMISSON (GENERATION BUFFER OFFLINE) ────────────────────
         dom.btnTransmit.addEventListener('click', async () => {
             if (!imagePayload || isTransmitting) return;
-            
+            initAudioCtxSync();
             isTransmitting = true;
             dom.btnTransmit.disabled = true;
             dom.progressWrapper.style.display = 'block';
-            dom.progressFill.style.width = '0%';
             
-            log('═══ GÉNÉRATION AUDIO (PROTCOLE CUSTO) ═══', 'important');
-            setStatus('Génération du signal asynchrone...');
+            log('Génération audio en cours ...', 'important');
             
             const { width, height, pixels } = imagePayload;
-            await ensureAudioCtx();
             const sampleRate = audioCtx.sampleRate;
             
-            // Calcul des durées exactes pour le buffer
-            const dataDurationMs = pixels.length * (CONFIG.BEEP_ON_MS + CONFIG.BEEP_OFF_MS);
-            const headerDurationMs = CONFIG.SYNC_MS + 200 + 
-                                     CONFIG.HEADER_BEEP_MS + CONFIG.HEADER_BEEP_OFF_MS + 
-                                     4 * (CONFIG.HEADER_BEEP_MS + CONFIG.HEADER_BEEP_OFF_MS) + 
-                                     CONFIG.HEADER_BEEP_MS + 400; 
-            const endDurationMs = CONFIG.HEADER_BEEP_MS + 100;
+            const itemMs = CONFIG.BEEP_ON_MS + CONFIG.GAP_MS + CONFIG.CLOCK_ON_MS + CONFIG.GAP_MS;
+            const headerMs  = CONFIG.SYNC_MS + 200 + CONFIG.HEADER_BEEP_MS + 200 + (4 * itemMs) + CONFIG.HEADER_BEEP_MS + 400;
+            const totalDurationMs = headerMs + (pixels.length * itemMs) + CONFIG.HEADER_BEEP_MS + 100;
             
-            const totalDurationMs = headerDurationMs + dataDurationMs + endDurationMs;
-            const totalSamples = Math.ceil((totalDurationMs / 1000) * sampleRate);
-
-            const buffer = audioCtx.createBuffer(1, totalSamples, sampleRate);
+            const buffer = audioCtx.createBuffer(1, Math.ceil((totalDurationMs / 1000) * sampleRate), sampleRate);
             const channel = buffer.getChannelData(0);
-            let offsetSamples = 0;
+            let offset = 0;
 
-            function writeBeep(freq, durationMs, amplitude=0.4) {
-                const samples = Math.floor((durationMs / 1000) * sampleRate);
-                for(let i=0; i<samples; i++) {
-                    let env = 1; // Enveloppe trapézoïdale pour éviter les "clics"
-                    const ramp = Math.min(200, samples / 4);
-                    if (i < ramp) env = i / ramp;
-                    else if (i > samples - ramp) env = (samples - i) / ramp;
-                    channel[offsetSamples + i] = amplitude * env * Math.sin(2 * Math.PI * freq * i / sampleRate);
+            function writeTone(freq, lengthMs, am=0.5) {
+                const spc = Math.floor((lengthMs / 1000) * sampleRate);
+                for(let i=0; i<spc; i++) {
+                    let env = 1;
+                    const ramp = Math.min(200, spc/4);
+                    if (i < ramp) env = i / ramp; else if (i > spc - ramp) env = (spc - i) / ramp;
+                    channel[offset + i] = am * env * Math.sin(2 * Math.PI * freq * i / sampleRate);
                 }
-                offsetSamples += samples;
+                offset += spc;
+            }
+            function writeSil(lengthMs) { offset += Math.floor((lengthMs / 1000) * sampleRate); }
+
+            function writeDataToken(val) {
+                const f = CONFIG.FREQ_DATA_START + val * CONFIG.FREQ_DATA_STEP;
+                writeTone(f, CONFIG.BEEP_ON_MS); writeSil(CONFIG.GAP_MS);
+                writeTone(CONFIG.FREQ_CLOCK, CONFIG.CLOCK_ON_MS); writeSil(CONFIG.GAP_MS);
             }
 
-            function writeSilence(durationMs) {
-                offsetSamples += Math.floor((durationMs / 1000) * sampleRate);
-            }
-
-            // --- SEQUENCAGE AUDIO ---
+            // SEQUENCE
+            writeTone(CONFIG.FREQ_SYNC, CONFIG.SYNC_MS); writeSil(200);   // 1. SYNC
+            writeTone(CONFIG.FREQ_HEADER, CONFIG.HEADER_BEEP_MS); writeSil(200); // 2. HEADER
             
-            // 1. SYNC (Calibration)
-            writeBeep(CONFIG.FREQ_SYNC, CONFIG.SYNC_MS);
-            writeSilence(200);
-
-            // 2. HEADER START
-            writeBeep(CONFIG.FREQ_HEADER, CONFIG.HEADER_BEEP_MS);
-            writeSilence(CONFIG.HEADER_BEEP_OFF_MS);
-
-            // 3. DIMENSIONS (4 nibbles : wHi, wLo, hHi, hLo) en utilisant les fréquences de data
-            const wHi = (width >> 4) & 0x0F;
-            const wLo = width & 0x0F;
-            const hHi = (height >> 4) & 0x0F;
-            const hLo = height & 0x0F;
-
-            [wHi, wLo, hHi, hLo].forEach(nibble => {
-                const freq = CONFIG.FREQ_DATA_START + nibble * CONFIG.FREQ_DATA_STEP;
-                writeBeep(freq, CONFIG.HEADER_BEEP_MS);
-                writeSilence(CONFIG.HEADER_BEEP_OFF_MS);
-            });
-
-            // 4. PIXELS START
-            writeBeep(CONFIG.FREQ_PIXELS, CONFIG.HEADER_BEEP_MS);
-            writeSilence(400); // Repos avant l'avalanche de pixels
-
-            // 5. PIXELS DATA
-            for(let i = 0; i < pixels.length; i++) {
-                const freq = CONFIG.FREQ_DATA_START + pixels[i] * CONFIG.FREQ_DATA_STEP;
-                writeBeep(freq, CONFIG.BEEP_ON_MS);
-                writeSilence(CONFIG.BEEP_OFF_MS);
-            }
-
-            // 6. END
-            writeBeep(CONFIG.FREQ_END, CONFIG.HEADER_BEEP_MS);
+            writeDataToken((width >> 4) & 0x0F); writeDataToken(width & 0x0F);
+            writeDataToken((height >> 4) & 0x0F); writeDataToken(height & 0x0F);
             
-            log(`Audio généré. Taille du son: ${(totalDurationMs/1000).toFixed(1)}s`, 'important');
-            setStatus('Transmission en cours...');
-            showWave(dom.waveAnimTx);
-            dom.previewCanvas.classList.add('active-glow');
+            writeTone(CONFIG.FREQ_PIXELS, CONFIG.HEADER_BEEP_MS); writeSil(400); // 4. START PIXELS
+
+            for(let i = 0; i < pixels.length; i++) { writeDataToken(pixels[i]); } // 5. DATA
+            
+            writeTone(CONFIG.FREQ_END, CONFIG.HEADER_BEEP_MS);
 
             currentAudioSrc = audioCtx.createBufferSource();
             currentAudioSrc.buffer = buffer;
             currentAudioSrc.connect(audioCtx.destination);
-            
-            const startTime = audioCtx.currentTime;
             currentAudioSrc.start();
+            log(`Transmission en cours. Durée: ${(totalDurationMs/1000).toFixed(1)}s`, 'success');
+            dom.previewCanvas.classList.add('active-glow');
 
-            // Boucle de progression UI
-            const progressInterval = setInterval(() => {
-                const elapsed = audioCtx.currentTime - startTime;
-                const total = totalDurationMs / 1000;
-                const pct = Math.max(0, Math.min(100, (elapsed / total) * 100));
-                
-                dom.progressFill.style.width = pct + '%';
-                
-                const pixelsSentTime = (elapsed * 1000) - headerDurationMs;
-                let pixelsSent = 0;
-                if (pixelsSentTime > 0) {
-                    pixelsSent = Math.floor(pixelsSentTime / (CONFIG.BEEP_ON_MS + CONFIG.BEEP_OFF_MS));
-                }
-                pixelsSent = Math.min(pixels.length, Math.max(0, pixelsSent));
-                
-                dom.progressText.textContent = `${pct.toFixed(1)}% — Pixel ${pixelsSent}/${pixels.length}`;
+            const st = audioCtx.currentTime;
+            const ival = setInterval(() => {
+                const el = audioCtx.currentTime - st;
+                dom.progressFill.style.width = Math.min(100, (el / (totalDurationMs/1000)) * 100) + '%';
+                let pxDone = Math.max(0, Math.floor(((el * 1000) - headerMs) / itemMs));
+                dom.progressText.textContent = `En cours : Pixel ${Math.min(pixels.length, pxDone)}/${pixels.length}`;
             }, 100);
 
             currentAudioSrc.onended = () => {
-                clearInterval(progressInterval);
-                dom.progressFill.style.width = '100%';
-                dom.progressText.textContent = '100% — Transmission terminée ✅';
-                log('═══ TRANSMISSION TERMINÉE ═══', 'success');
-                setStatus('Transmission terminée ✅');
-                
-                hideWave(dom.waveAnimTx);
+                clearInterval(ival); dom.progressFill.style.width = '100%'; dom.progressText.textContent = 'Terminé ✅';
                 dom.previewCanvas.classList.remove('active-glow');
-                isTransmitting = false;
-                dom.btnTransmit.disabled = false;
-                currentAudioSrc = null;
+                isTransmitting = false; dom.btnTransmit.disabled = false;
+                log('Emission terminée !', 'success');
             };
         });
 
 
-        // ─── RECEPTION (MOTEUR D'ECOUTE A FREQUENCES PURES) ────────────────────────
+        // ─── RECEPTION FFT ──────────────────────────────────────────────────
 
-        let rxMode = 'IDLE'; 
-        let currentTone = null;
-        let toneFrames = 0;
-        let toneTriggered = false;
-        let silenceFrames = 0;
-        let syncMaxDb = -Infinity;
-        let baselineThreshold = CONFIG.MIN_DB_THRESHOLD;
-
-        let wHi = 0, wLo = 0, hHi = 0, hLo = 0;
-        let imageW = 0, imageH = 0;
-        let pixelsReceived = 0;
+        let rxMode = 'IDLE', currentTone = null, toneFrames = 0, toneTriggered = false;
+        let ambientSamples = [], ambientNoiseDb = -100;
+        let wHi = 0, wLo = 0, hHi = 0, hLo = 0, imageW = 0, imageH = 0, pixelsReceived = 0;
 
         function initReceiverCanvas(w, h) {
             const ctx = dom.receiverCanvas.getContext('2d');
-            dom.receiverCanvas.width = w;
-            dom.receiverCanvas.height = h;
-            ctx.fillStyle = '#000';
-            ctx.fillRect(0, 0, w, h);
-            
-            if(w === 80) { // Initial placeholder
-                ctx.fillStyle = '#003300';
-                ctx.font = '8px "Share Tech Mono"';
-                ctx.textAlign = 'center';
-                ctx.fillText('EN ATTENTE...', 40, 40);
-            }
+            dom.receiverCanvas.width = w; dom.receiverCanvas.height = h;
+            ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
+            if(w === 80) { ctx.fillStyle = '#003300'; ctx.font = '8px monospace'; ctx.fillText('ATTENTE', 25, 40); }
         }
 
-        function resetReceiverState() {
-            rxMode = 'IDLE';
-            currentTone = null;
-            toneFrames = 0;
-            toneTriggered = false;
-            silenceFrames = 0;
-            syncMaxDb = -Infinity;
-            baselineThreshold = CONFIG.MIN_DB_THRESHOLD;
-            imageW = 0; imageH = 0;
-            pixelsReceived = 0;
-        }
-
-        // Classe de frequence vers Identifiant de ton
         function classifyFrequency(f) {
             if (f < 800 || f > 4500) return null;
-
             if (Math.abs(f - CONFIG.FREQ_SYNC) <= CONFIG.TOLERANCE) return 'SYNC';
             if (Math.abs(f - CONFIG.FREQ_HEADER) <= CONFIG.TOLERANCE) return 'HEADER';
             if (Math.abs(f - CONFIG.FREQ_PIXELS) <= CONFIG.TOLERANCE) return 'PIXELS';
             if (Math.abs(f - CONFIG.FREQ_END) <= CONFIG.TOLERANCE) return 'END';
-            
-            for(let i = 0; i < 16; i++) {
-                const targetF = CONFIG.FREQ_DATA_START + (i * CONFIG.FREQ_DATA_STEP);
-                if (Math.abs(f - targetF) <= CONFIG.TOLERANCE) {
-                    return i; // 0 à 15 (Index couleur/palette)
-                }
-            }
-            return null;
+            if (Math.abs(f - CONFIG.FREQ_CLOCK) <= CONFIG.TOLERANCE) return 'CLOCK';
+            for(let i=0; i<16; i++) {
+                if (Math.abs(f - (CONFIG.FREQ_DATA_START + i*CONFIG.FREQ_DATA_STEP)) <= CONFIG.TOLERANCE) return i;
+            } return null;
         }
 
-        function processTone(fId, db) {
+        function processTone(fId) {
+            if (fId === 'CLOCK') return; // Clocks trigger tone-split naturally, we ignore their payload
+
             switch(rxMode) {
                 case 'IDLE':
                     if (fId === 'SYNC') {
-                        log('Signal SYNC détecté. Calibration en cours...', 'important');
-                        rxMode = 'SYNC_MEASURE';
-                        syncMaxDb = db;
-                        dom.receiverCanvas.style.borderColor = '#ffff00'; // Yellow
+                        log('Signal de Calibration trouvé. Verouillage...', 'important');
+                        rxMode = 'WAIT_HEADER';
                     }
                     break;
-                    
-                case 'WAIT_HEADER':
-                    if (fId === 'HEADER') {
-                        log('Début du Header structuré.', 'success');
-                        rxMode = 'READ_WIDTH_HI';
-                    }
-                    break;
-                    
-                case 'READ_WIDTH_HI':
-                    if (typeof fId === 'number') { wHi = fId; rxMode = 'READ_WIDTH_LO'; }
-                    break;
-                case 'READ_WIDTH_LO':
-                    if (typeof fId === 'number') { wLo = fId; rxMode = 'READ_HEIGHT_HI'; }
-                    break;
-                case 'READ_HEIGHT_HI':
-                    if (typeof fId === 'number') { hHi = fId; rxMode = 'READ_HEIGHT_LO'; }
-                    break;
+                case 'WAIT_HEADER': if (fId === 'HEADER') { log('Header Data', 'success'); rxMode = 'READ_WIDTH_HI'; } break;
+                case 'READ_WIDTH_HI': if (typeof fId === 'number') { wHi = fId; rxMode = 'READ_WIDTH_LO'; } break;
+                case 'READ_WIDTH_LO': if (typeof fId === 'number') { wLo = fId; rxMode = 'READ_HEIGHT_HI'; } break;
+                case 'READ_HEIGHT_HI': if (typeof fId === 'number') { hHi = fId; rxMode = 'READ_HEIGHT_LO'; } break;
                 case 'READ_HEIGHT_LO':
                     if (typeof fId === 'number') { 
-                        hLo = fId; 
-                        imageW = (wHi << 4) | wLo;
-                        imageH = (hHi << 4) | hLo;
-                        log(`Dimensions décodées : ${imageW}x${imageH}`);
-                        
+                        hLo = fId; imageW = (wHi<<4)|wLo; imageH = (hHi<<4)|hLo;
                         if (imageW > 0 && imageH > 0) {
-                            initReceiverCanvas(imageW, imageH);
-                            dom.rxProgressWrap.style.display = 'block';
-                            dom.receiverInfo.textContent = `Image ${imageW}x${imageH}`;
-                            dom.receiverCanvas.style.borderColor = '#00ff41'; // Green
-                            rxMode = 'WAIT_PIXELS';
-                        } else {
-                            log('Dimensions nulles. Reset.', 'error');
-                            rxMode = 'IDLE';
-                        }
+                            initReceiverCanvas(imageW, imageH); dom.rxProgressWrap.style.display = 'block';
+                            dom.receiverInfo.textContent = `Image ${imageW}x${imageH}`; rxMode = 'WAIT_PIXELS';
+                        } else rxMode = 'IDLE';
                     }
-                    break;
-                    
-                case 'WAIT_PIXELS':
-                    if (fId === 'PIXELS') {
-                        log('Avalanche de pixels en approche !', 'success');
-                        rxMode = 'READ_PIXELS';
-                        pixelsReceived = 0;
-                    }
-                    break;
-                    
+                    break; 
+                case 'WAIT_PIXELS': if (fId === 'PIXELS') { log('Début réception des pixels !', 'success'); rxMode = 'READ_PIXELS'; pixelsReceived = 0; } break;
                 case 'READ_PIXELS':
-                    if (fId === 'END') {
-                        log('Signal END (Fin de transmission)', 'success');
-                        endReception();
-                    } else if (typeof fId === 'number') {
+                    if (fId === 'END') { endReception(); } 
+                    else if (typeof fId === 'number') {
                         drawPixel(pixelsReceived, fId);
                         pixelsReceived++;
-                        
-                        if (pixelsReceived >= imageW * imageH) {
-                            endReception();
-                        }
+                        if (pixelsReceived >= imageW * imageH) endReception();
                     }
                     break;
             }
+        }
+
+        function drawPixel(i, cId) {
+            const x = i % imageW, y = Math.floor(i / imageW);
+            if (y >= imageH) return;
+            const ctx = dom.receiverCanvas.getContext('2d');
+            ctx.fillStyle = `rgb(${PALETTE[cId][0]}, ${PALETTE[cId][1]}, ${PALETTE[cId][2]})`; ctx.fillRect(x, y, 1, 1);
+            if (x===0 && y+1<imageH) { ctx.fillStyle = 'rgba(0,255,65,0.4)'; ctx.fillRect(0, y+1, imageW, 1); }
+            dom.rxProgressFill.style.width = Math.min(100, ((i+1)/(imageW*imageH))*100) + '%';
         }
 
         function endReception() {
-            rxMode = 'IDLE';
+            rxMode = 'IDLE'; dom.rxProgressText.textContent = `Terminé ✅ (${pixelsReceived} px)`;
             dom.receiverCanvas.classList.remove('active-glow');
-            dom.rxProgressFill.style.width = '100%';
-            dom.rxProgressText.textContent = `Terminé ✅ (${pixelsReceived} pixels)`;
-            dom.receiverInfo.className = 'info-text success';
-            dom.receiverInfo.textContent += ' (COMPLET)';
-            dom.receiverCanvas.style.boxShadow = '0 0 30px rgba(0,255,65,0.7)';
-        }
-
-        function drawPixel(index, colorId) {
-            const x = index % imageW;
-            const y = Math.floor(index / imageW);
-            
-            if (y >= imageH) return;
-            
-            const color = PALETTE[colorId];
-            if (color) {
-                const ctx = dom.receiverCanvas.getContext('2d');
-                ctx.fillStyle = `rgb(${color[0]}, ${color[1]}, ${color[2]})`;
-                ctx.fillRect(x, y, 1, 1);
-                
-                // Dessine un indicateur de scanline très léger
-                if (x === 0 && y + 1 < imageH) {
-                    ctx.fillStyle = 'rgba(0, 255, 65, 0.4)';
-                    ctx.fillRect(0, y + 1, imageW, 1);
-                }
-
-                const total = imageW * imageH;
-                const pct = Math.min(100, Math.round(((index + 1) / total) * 100));
-                dom.rxProgressFill.style.width = pct + '%';
-                dom.rxProgressText.textContent = `${pct}% — Pixel ${index + 1}/${total}`;
-            }
-        }
-
-        function finalizeSyncMeasure() {
-            baselineThreshold = syncMaxDb - 20; // Le seuil adapté est 20dB sous le volume max du bip SYNC
-            if (baselineThreshold < -80) baselineThreshold = -80; // Hard clamp minimum
-            log(`Seuil dynamique calculé: ${baselineThreshold.toFixed(1)} dB`, 'success');
-            rxMode = 'WAIT_HEADER';
+            log(`Fin automatique de réception totale.`, 'success');
         }
 
         dom.btnListen.addEventListener('click', async () => {
-            if (isListening) {
-                stopListening();
-                return;
-            }
-            try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
-                });
-                startListening(stream);
-            } catch (err) {
-                log(`Accès micro refusé: ${err.message}`, 'error');
-                setStatus('Erreur micro');
-            }
+            initAudioCtxSync();
+            if (isListening) stopListening();
+            else navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+                .then(startListening).catch(e => log(`Erreur micro: ${e}`, 'error'));
         });
 
-        async function startListening(stream) {
-            isListening = true;
-            mediaStream = stream;
-            resetReceiverState();
-            initReceiverCanvas(80, 80);
-
-            dom.btnListen.textContent = '⏹ ARRÊTER';
-            dom.btnListen.classList.add('stop');
-            dom.receiverInfo.textContent = 'En écoute... En attente du bip long de synchronisation.';
-            dom.receiverInfo.className = 'info-text';
-            showWave(dom.waveAnimRx);
+        function startListening(stream) {
+            isListening = true; mediaStream = stream;
+            rxMode = 'IDLE'; toneFrames = 0; ambientSamples = []; ambientNoiseDb = -100;
+            
+            dom.btnListen.textContent = '⏹ ARRÊTER'; dom.btnListen.classList.add('stop');
             dom.receiverCanvas.classList.add('active-glow');
-            
-            dom.volumeMeter.classList.remove('hidden');
-            dom.volumeLabel.classList.remove('hidden');
-            dom.fftCanvas.classList.remove('hidden');
-            dom.fftLabel.classList.remove('hidden');
+            [dom.volumeMeter, dom.volumeLabel, dom.fftCanvas, dom.fftLabel].forEach(el => el.classList.remove('hidden'));
 
-            const ctx = await ensureAudioCtx();
-            const source = ctx.createMediaStreamSource(stream);
-            
-            analyserNode = ctx.createAnalyser();
-            analyserNode.fftSize = CONFIG.FFT_SIZE;
-            analyserNode.smoothingTimeConstant = 0.5; // Rapide réactivité
-            
+            const source = audioCtx.createMediaStreamSource(stream);
+            analyserNode = audioCtx.createAnalyser(); analyserNode.fftSize = CONFIG.FFT_SIZE;
             source.connect(analyserNode);
 
             const floatData = new Float32Array(analyserNode.frequencyBinCount);
-            const byteData = new Uint8Array(analyserNode.frequencyBinCount);
-            const binSize = ctx.sampleRate / CONFIG.FFT_SIZE;
-            const fftCtx = dom.fftCanvas.getContext('2d');
+            const binSize = audioCtx.sampleRate / CONFIG.FFT_SIZE;
+            const startBin = Math.max(0, Math.floor(900 / binSize)), endBin = Math.min(floatData.length - 1, Math.ceil(4600 / binSize));
 
-            function analyzeFrame() {
+            function loop() {
                 if (!isListening) return;
-
                 analyserNode.getFloatFrequencyData(floatData);
-                analyserNode.getByteFrequencyData(byteData);
-
-                // 1. Recherche du pic dominant dans la zone d'interet (900Hz à 4500Hz)
-                const startBin = Math.max(0, Math.floor(900 / binSize));
-                const endBin = Math.min(floatData.length - 1, Math.ceil(4600 / binSize));
                 
-                let maxDb = -Infinity;
-                let maxIdx = -1;
-                
-                for(let i = startBin; i <= endBin; i++) {
-                    if (floatData[i] > maxDb) {
-                        maxDb = floatData[i];
-                        maxIdx = i;
-                    }
-                }
+                let maxDb = -Infinity, maxIdx = -1;
+                for(let i = startBin; i <= endBin; i++) { if (floatData[i] > maxDb) { maxDb = floatData[i]; maxIdx = i; } }
 
-                // Interpolation parabolique pour plus de précision de fréquence
                 let peakFreq = maxIdx * binSize;
-                if (maxIdx > 0 && maxIdx < floatData.length - 1) {
-                    const alpha = floatData[maxIdx - 1];
-                    const beta = floatData[maxIdx];
-                    const gamma = floatData[maxIdx + 1];
-                    const p = 0.5 * (alpha - gamma) / (alpha - 2 * beta + gamma);
-                    peakFreq = (maxIdx + p) * binSize;
+                if (maxIdx > 0 && maxIdx < floatData.length - 1) { // Parabolic interpolation
+                    const a = floatData[maxIdx-1], b = floatData[maxIdx], c = floatData[maxIdx+1];
+                    peakFreq += (0.5 * (a - c) / (a - 2*b + c)) * binSize;
                 }
 
-                // 2. Logique Machine d'Etat (Tone Registration)
-                if (maxDb > baselineThreshold) {
+                if (rxMode === 'IDLE' && maxDb > -120) {
+                    ambientSamples.push(maxDb); if (ambientSamples.length > 50) ambientSamples.shift();
+                    ambientNoiseDb = ambientSamples.reduce((sum, v) => sum + v, 0) / ambientSamples.length;
+                }
+
+                let dThresh = ambientNoiseDb + CONFIG.SNR_DB;
+                if (dThresh < -80) dThresh = -80; if (dThresh > -25) dThresh = -25;
+                
+                dom.volumeFill.style.width = Math.max(0, Math.min(100, (maxDb + 100) * 1.25)) + '%';
+                dom.liveSignalStatus.textContent = `Bruit ambiant: ${Math.round(ambientNoiseDb)} dB | Détection exigée: > ${Math.round(dThresh)} dB`;
+
+                if (maxDb > dThresh) {
                     const fId = classifyFrequency(peakFreq);
                     if (fId !== null) {
-                        silenceFrames = 0;
+                        dom.liveFreq.textContent = `Fréquence Détectée : ${Math.round(peakFreq)} Hz [VALIDE]`;
+                        dom.liveFreq.style.color = '#00ff41';
                         if (fId === currentTone) {
                             toneFrames++;
-                            // On demande 2 frames consistants pour valider un ton (~30ms) -> Anti-bruit
-                            if (toneFrames === 2 && !toneTriggered) {
-                                processTone(fId, maxDb);
-                                toneTriggered = true;
-                            }
-                            if (toneTriggered && rxMode === 'SYNC_MEASURE') {
-                                syncMaxDb = Math.max(syncMaxDb, maxDb);
-                            }
-                        } else {
-                            if (currentTone === 'SYNC' && rxMode === 'SYNC_MEASURE') {
-                                finalizeSyncMeasure();
-                            }
-                            currentTone = fId;
-                            toneFrames = 1;
-                            toneTriggered = false;
-                        }
+                            if (toneFrames === CONFIG.DEBOUNCE_FRAMES && !toneTriggered) { processTone(fId); toneTriggered = true; }
+                        } else { currentTone = fId; toneFrames = 1; toneTriggered = false; }
                     } else {
-                        registerSilenceCheck();
+                        dom.liveFreq.textContent = `Fréquence HORS-CIBLE : ${Math.round(peakFreq)} Hz`; 
+                        dom.liveFreq.style.color = '#ffff00';
+                        currentTone = null; toneFrames = 0; toneTriggered = false;
                     }
                 } else {
-                    registerSilenceCheck();
+                    dom.liveFreq.textContent = 'Fréquence : -- Hz (Trop Faible)';
+                    dom.liveFreq.style.color = '#ffaa00';
+                    currentTone = null; toneFrames = 0; toneTriggered = false;
                 }
-
-                function registerSilenceCheck() {
-                    silenceFrames++;
-                    // Si on a plus de 2 frames sans ton valide, on reset -> fin de la note
-                    if (silenceFrames >= 2) {
-                        if (currentTone === 'SYNC' && rxMode === 'SYNC_MEASURE') {
-                            finalizeSyncMeasure();
-                        }
-                        currentTone = null;
-                        toneTriggered = false;
-                        toneFrames = 0;
-                    }
-                }
-
-                // 3. UI Visualizer (FFT & Volume Meter)
-                const cw = dom.fftCanvas.width;
-                const ch = dom.fftCanvas.height;
-                fftCtx.fillStyle = '#000';
-                fftCtx.fillRect(0, 0, cw, ch);
-
-                const barCount = 80;
-                const barW = cw / barCount;
-                const step = Math.floor(byteData.length / barCount);
                 
-                let volSum = 0;
-                for (let i = 0; i < barCount; i++) {
-                    const val = byteData[i * step];
-                    volSum += val;
-                    const barH = (val / 255) * ch;
-                    const intensity = val / 255;
-                    fftCtx.fillStyle = `rgb(0, ${Math.round(100 + 155 * intensity)}, ${Math.round(40 * intensity)})`;
-                    fftCtx.fillRect(i * barW, ch - barH, barW - 1, barH);
-                }
-
-                // Meter update (basé sur le volume max du spectre, non la moyenne)
-                // Normalize maxDb to 0-100% roughly between -100dB and -20dB
-                const dbPct = Math.max(0, Math.min(100, (maxDb + 100) * (100 / 80)));
-                dom.volumeFill.style.width = dbPct + '%';
-                
-                if (maxDb > baselineThreshold + 5) {
-                    dom.volumeFill.style.boxShadow = '0 0 12px var(--green-glow-strong)';
-                } else {
-                    dom.volumeFill.style.boxShadow = '0 0 4px var(--green-glow)';
-                }
-
-                animFrame = requestAnimationFrame(analyzeFrame);
+                // Light draw spectral loop omitted for performance during strict timings, rely on DB meter and status reading
+                animFrame = requestAnimationFrame(loop);
             }
-
-            analyzeFrame();
-            log('Micro connecté. FFT loop démarrée.', 'important');
-            setStatus('Écoute en cours...');
+            log('Microphone actif. Écoute dynamique avec Horloge.', 'success'); loop();
         }
 
         function stopListening() {
-            isListening = false;
-            
-            if (animFrame) cancelAnimationFrame(animFrame);
-            if (analyserNode) { try { analyserNode.disconnect(); } catch(e){} analyserNode = null; }
-            if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
-
-            dom.btnListen.textContent = '🎤 ÉCOUTER';
-            dom.btnListen.classList.remove('stop');
-            hideWave(dom.waveAnimRx);
+            isListening = false; if (animFrame) cancelAnimationFrame(animFrame);
+            if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+            dom.btnListen.textContent = '🎤 ÉCOUTER'; dom.btnListen.classList.remove('stop');
             dom.receiverCanvas.classList.remove('active-glow');
-            dom.receiverCanvas.style.borderColor = '';
-            dom.receiverCanvas.style.boxShadow = '';
-            
-            dom.volumeMeter.classList.add('hidden');
-            dom.volumeLabel.classList.add('hidden');
-            dom.fftCanvas.classList.add('hidden');
-            dom.fftLabel.classList.add('hidden');
-
-            log('Écoute arrêtée.', 'important');
-            setStatus('Écoute arrêtée');
+            [dom.volumeMeter, dom.volumeLabel, dom.fftCanvas, dom.fftLabel].forEach(el => el.classList.add('hidden'));
         }
 
-        // ─── INIT ─────────────────────────────────────────
-        log('Acoustic Protocol v3.0 initialisé.', 'important');
-        log(`Paramètres: FFT=${CONFIG.FFT_SIZE}, Bip(ON=${CONFIG.BEEP_ON_MS}ms/OFF=${CONFIG.BEEP_OFF_MS}ms)`);
-        setStatus('Prêt — Choisissez un mode');
-        dom.statusDot.style.background = '#00ff41';
-
+        dom.statusText.textContent = 'Prêt — v4'; dom.statusDot.style.background = '#00ff41';
     })();
     </script>
 </body>
