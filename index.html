@@ -537,7 +537,7 @@
 
         <!-- FFT Spectrum Visualizer -->
         <div class="volume-label hidden" id="fft-label">🎙 SPECTRE AUDIO (FFT)</div>
-        <canvas id="fft-canvas" class="hidden" width="320" height="50" style="display:block;margin:8px auto;border:1px solid rgba(0,255,65,0.3);border-radius:3px;background:#000;"></canvas>
+        <canvas id="fft-canvas" class="hidden" width="320" height="60" style="display:block;margin:8px auto;border:1px solid rgba(0,255,65,0.3);border-radius:3px;background:#000;"></canvas>
 
         <div class="info-text" id="receiver-info">En attente d'un signal...</div>
 
@@ -571,13 +571,17 @@
 
         // ─── CONFIG ───────────────────────────────────────────
         const CONFIG = {
-            TARGET_WIDTH: 80,
-            NUM_COLORS: 16,
-            CHUNK_SIZE: 140,     // bytes of binary data per ggwave message
-            VOLUME: 20,          // increased volume for better detection
-            BEEP_FREQ: 2500,
-            BEEP_DURATION: 0.6,  // longer beep for better sync
-            INTER_PACKET_DELAY: 500, // more gap between packets for reliable decode
+            TARGET_WIDTH: 80,       // max image width in pixels
+            NUM_COLORS: 16,         // palette colors for quantization
+            CHUNK_SIZE: 64,         // raw bytes per chunk (base64 → ~88 chars, safe for ggwave ≤140)
+            VOLUME: 50,             // ggwave volume (0-100)
+            INTER_CHUNK_DELAY: 800, // ms silence between chunks
+            HEADER_DELAY: 1000,     // ms delay after header
+            MIC_GAIN: 3.0,          // software gain on microphone input
+            PROCESSOR_BUFFER: 4096, // ScriptProcessor buffer size (larger = more reliable)
+            // Protocol: 0=Audible Normal, 1=Audible Fast, 2=Audible Fastest
+            // We use Audible Normal for maximum robustness
+            PROTOCOL_ID: 1,         // Audible Fast — good balance of speed + reliability
         };
 
         // ─── DOM REFERENCES ───────────────────────────────────
@@ -615,20 +619,20 @@
 
         // ─── STATE ────────────────────────────────────────────
         let gg = null;              // ggwave module
-        let ggInstance = null;      // ggwave instance id
-        let audioCtx = null;       // AudioContext
-        let imagePayload = null;   // { width, height, binaryData }
+        let ggInstance = null;      // ggwave instance id (TX)
+        let ggInstanceRx = null;    // ggwave instance id (RX)
+        let audioCtx = null;        // AudioContext
+        let imagePayload = null;    // { width, height, binaryData }
         let isTransmitting = false;
         let isListening = false;
         let mediaStream = null;
         let processorNode = null;
         let sourceNode = null;
-        let protocolId = 0;
+        let gainNode = null;
         let analyserNode = null;
         let volumeAnimFrame = null;
-        let ggInstanceRx = null;    // dedicated RX instance
-        let actualSampleRate = 48000; // will be set from AudioContext
-        let decodeCallCount = 0;    // debug counter
+        let actualSampleRate = 48000;
+        let decodeCallCount = 0;
 
         // ─── LOGGING ─────────────────────────────────────────
         function log(msg, type = '') {
@@ -638,7 +642,11 @@
             line.textContent = `[${ts}] ${msg}`;
             dom.consoleLog.appendChild(line);
             dom.consoleLog.scrollTop = dom.consoleLog.scrollHeight;
-            console.log(`[AudioTelekinesis] ${msg}`);
+            if (type === 'error') {
+                console.error(`[AudioTelekinesis] ${msg}`);
+            } else {
+                console.log(`[AudioTelekinesis] ${msg}`);
+            }
         }
 
         function setStatus(text) {
@@ -670,40 +678,18 @@
         async function initGGWave() {
             try {
                 if (typeof ggwave_factory === 'undefined') {
-                    throw new Error('ggwave_factory not found. CDN may have failed to load.');
+                    throw new Error('ggwave_factory introuvable. Le CDN n\'a peut-être pas chargé le script.');
                 }
 
                 gg = await ggwave_factory();
                 log('Module GGWave chargé avec succès', 'success');
 
-                // Log all available properties for debugging
-                const keys = Object.keys(gg).filter(k => k.includes('PROTOCOL') || k.includes('Protocol') || k.includes('OPERATING'));
-                console.log('[GGWave] Available keys:', keys);
-                console.log('[GGWave] ProtocolId:', gg.ProtocolId);
+                // Debug: log available protocol info
                 if (gg.ProtocolId) {
-                    console.log('[GGWave] ProtocolId values:', Object.keys(gg.ProtocolId));
-                }
-
-                // Resolve protocol ID: try [MT] Normal for robustness, fallback to Audible Normal
-                try {
-                    if (gg.ProtocolId) {
-                        if (gg.ProtocolId.GGWAVE_PROTOCOL_MT_NORMAL !== undefined) {
-                            protocolId = gg.ProtocolId.GGWAVE_PROTOCOL_MT_NORMAL;
-                            log('Protocole: MT_NORMAL (multi-tone, le plus robuste)');
-                        } else if (gg.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL !== undefined) {
-                            protocolId = gg.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL;
-                            log('Protocole: AUDIBLE_NORMAL (enum)');
-                        } else {
-                            protocolId = 1; // audible fast as numeric fallback
-                            log('Protocole: id=1 (fallback)');
-                        }
-                    } else {
-                        protocolId = 1;
-                        log('Protocole: id=1 (no enum, numeric fallback)');
-                    }
-                } catch {
-                    protocolId = 1;
-                    log('Protocole: id=1 (catch fallback)');
+                    const protoKeys = Object.keys(gg.ProtocolId);
+                    log(`Protocoles disponibles: ${protoKeys.join(', ')}`);
+                } else {
+                    log('ProtocolId enum non trouvé, utilisation d\'IDs numériques');
                 }
 
                 setStatus('Prêt — Choisissez un mode');
@@ -711,7 +697,8 @@
                 return true;
 
             } catch (err) {
-                log(`ERREUR: ${err.message}`, 'error');
+                const errMsg = err && err.message ? err.message : String(err);
+                log(`ERREUR init GGWave: ${errMsg}`, 'error');
                 setStatus('Erreur d\'initialisation');
                 dom.statusDot.style.background = '#ff4444';
                 return false;
@@ -720,60 +707,38 @@
 
         // Create GGWave instance for a specific sample rate
         function createGGInstance(sampleRate) {
+            if (!gg) {
+                throw new Error('Module GGWave non chargé');
+            }
             const params = gg.getDefaultParameters();
             params.sampleRateInp = sampleRate;
             params.sampleRateOut = sampleRate;
-            console.log('[GGWave] Creating instance with params:', JSON.stringify({
-                sampleRateInp: params.sampleRateInp,
-                sampleRateOut: params.sampleRateOut,
-                samplesPerFrame: params.samplesPerFrame,
-                payloadLength: params.payloadLength,
-                operatingMode: params.operatingMode,
-            }));
+            log(`GGWave instance créée (SR: ${sampleRate}Hz, samplesPerFrame: ${params.samplesPerFrame})`);
             return gg.init(params);
         }
 
         // ─── AUDIO CONTEXT ───────────────────────────────────
-        // DO NOT force sampleRate — let the system use its native rate
-        // Forcing 48000 when hardware runs at 44100 causes GGWave to fail silently
         async function ensureAudioCtx() {
             if (!audioCtx) {
+                // Don't force sampleRate — let the system use its native rate
                 audioCtx = new (window.AudioContext || window.webkitAudioContext)();
                 actualSampleRate = audioCtx.sampleRate;
                 log(`AudioContext créé (SR natif: ${actualSampleRate}Hz)`, 'important');
-                console.log('[AudioContext] Native sample rate:', actualSampleRate);
-
-                // Create the main GGWave instance with the REAL sample rate
-                if (gg) {
-                    if (ggInstance !== null) gg.free(ggInstance);
-                    ggInstance = createGGInstance(actualSampleRate);
-                    log(`GGWave TX instance recréée (SR: ${actualSampleRate}Hz)`, 'important');
-                }
             }
             if (audioCtx.state === 'suspended') {
                 await audioCtx.resume();
             }
+
+            // Create TX instance if needed
+            if (gg && ggInstance === null) {
+                ggInstance = createGGInstance(actualSampleRate);
+                log(`Instance TX prête (id: ${ggInstance})`);
+            }
+
             return audioCtx;
         }
 
-        async function playBeep(freq, duration) {
-            const ctx = await ensureAudioCtx();
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(freq, ctx.currentTime);
-            gain.gain.setValueAtTime(0.25, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start();
-            osc.stop(ctx.currentTime + duration);
-
-            return new Promise(resolve => setTimeout(resolve, duration * 1000 + 100));
-        }
-
+        // Play a raw ggwave waveform through speakers
         async function playWaveform(waveform) {
             const ctx = await ensureAudioCtx();
             const buffer = ctx.createBuffer(1, waveform.length, actualSampleRate);
@@ -935,12 +900,12 @@
             binaryData.set(pixelBytes, paletteBytes.length);
 
             const numPackets = Math.ceil(totalLen / CONFIG.CHUNK_SIZE);
-            const estSeconds = Math.round(numPackets * 3.5 + 3);
+            const estSeconds = Math.round(numPackets * ((CONFIG.INTER_CHUNK_DELAY / 1000) + 2.5) + 3);
 
             imagePayload = { width: w, height: h, binaryData, totalLength: totalLen };
 
             dom.senderInfo.textContent =
-                `${w}×${h} px | ${CONFIG.NUM_COLORS} couleurs | ${totalLen} octets | ${numPackets} paquets (~${estSeconds}s)`;
+                `${w}×${h} px | ${CONFIG.NUM_COLORS} couleurs | ${totalLen} oct | ${numPackets} paquets (~${estSeconds}s)`;
 
             dom.btnTransmit.disabled = false;
             log(`Image prête: ${totalLen} octets, ${numPackets} paquets`, 'success');
@@ -987,45 +952,47 @@
 
         // ─── TRANSMISSION ────────────────────────────────────
 
-        // Safe encode wrapper with full debug logging
+        /**
+         * Safely encode a string payload via ggwave.
+         * Returns a Float32Array waveform or throws with an explicit error.
+         */
         function safeEncode(payload) {
-            if (!gg || ggInstance === null) {
-                throw new Error('GGWave non initialisé. Appelez ensureAudioCtx() d\'abord.');
+            // Validate state
+            if (!gg) {
+                throw new Error('Module GGWave non chargé. Impossible d\'encoder.');
+            }
+            if (ggInstance === null || ggInstance === undefined) {
+                throw new Error('Instance GGWave TX non initialisée. Appelez ensureAudioCtx() d\'abord.');
+            }
+            if (typeof payload !== 'string' || payload.length === 0) {
+                throw new Error(`Payload invalide: type=${typeof payload}, length=${payload ? payload.length : 0}`);
+            }
+            if (payload.length > 140) {
+                throw new Error(`Payload trop long (${payload.length} chars, max 140). Réduisez la taille des chunks.`);
             }
 
-            console.log('[TX] Encoding payload:', {
-                length: payload.length,
-                preview: payload.substring(0, 60),
-                instanceId: ggInstance,
-                protocolId: protocolId,
-                protocolType: typeof protocolId,
-                volume: CONFIG.VOLUME
-            });
+            console.log(`[TX] Encoding: "${payload.substring(0, 40)}${payload.length > 40 ? '...' : ''}" (${payload.length} chars, protocol=${CONFIG.PROTOCOL_ID}, vol=${CONFIG.VOLUME})`);
 
-            // Try encoding with the protocol enum first, fallback to numeric IDs
-            let waveform = null;
-            const attempts = [
-                { id: protocolId, label: 'configured protocol' },
-                { id: 1, label: 'numeric 1 (audible fast)' },
-                { id: 0, label: 'numeric 0 (audible normal)' },
-                { id: 2, label: 'numeric 2 (audible fastest)' },
-            ];
-
-            for (const attempt of attempts) {
-                try {
-                    waveform = gg.encode(ggInstance, payload, attempt.id, CONFIG.VOLUME);
-                    if (waveform && waveform.length > 0) {
-                        console.log(`[TX] Encode SUCCESS with ${attempt.label}, waveform length: ${waveform.length}`);
-                        return new Float32Array(waveform);
-                    }
-                } catch (e) {
-                    console.warn(`[TX] Encode failed with ${attempt.label}:`, e);
-                }
+            let waveform;
+            try {
+                waveform = gg.encode(ggInstance, payload, CONFIG.PROTOCOL_ID, CONFIG.VOLUME);
+            } catch (encErr) {
+                const msg = encErr && encErr.message ? encErr.message : String(encErr);
+                throw new Error(`gg.encode() a échoué: ${msg} (payload: ${payload.length} chars, protocol: ${CONFIG.PROTOCOL_ID})`);
             }
 
-            throw new Error(`Encode échoué pour toutes les tentatives de protocole (payload: ${payload.length} chars)`);
+            if (!waveform || waveform.length === 0) {
+                throw new Error(`gg.encode() a retourné un waveform vide (payload: ${payload.length} chars). Vérifiez le protocole (${CONFIG.PROTOCOL_ID}).`);
+            }
+
+            const float32 = new Float32Array(waveform);
+            console.log(`[TX] Encode OK: waveform ${float32.length} samples (${(float32.length / actualSampleRate).toFixed(2)}s)`);
+            return float32;
         }
 
+        /**
+         * Main transmission function — queue-based, sends header then data chunks
+         */
         dom.btnTransmit.addEventListener('click', async () => {
             if (!imagePayload || isTransmitting || !gg) return;
 
@@ -1037,62 +1004,36 @@
             const { binaryData, totalLength, width, height } = imagePayload;
             const numPackets = Math.ceil(totalLength / CONFIG.CHUNK_SIZE);
 
-            // Debug: verify image data
-            console.log('[TX] Image payload:', {
-                width, height,
-                totalLength,
-                numPackets,
-                binaryDataType: binaryData?.constructor?.name,
-                firstBytes: binaryData ? Array.from(binaryData.slice(0, 10)) : 'NULL'
-            });
-
-            if (!binaryData || totalLength === 0) {
-                log('ERREUR: Données image vides!', 'error');
-                isTransmitting = false;
-                dom.btnTransmit.disabled = false;
-                return;
-            }
-
             log('═══ DÉBUT DE LA TRANSMISSION ═══', 'important');
+            log(`Image: ${width}×${height}, ${totalLength} octets, ${numPackets} paquets`);
             setStatus('Transmission en cours...');
             showWave(dom.waveAnimTx);
             dom.previewCanvas.classList.add('active-glow');
 
             try {
-                // 0) Ensure AudioContext + GGWave instance are ready
+                // 0) Ensure AudioContext + GGWave instance
                 await ensureAudioCtx();
                 if (ggInstance === null) {
-                    throw new Error('GGWave TX instance non créée après AudioContext init');
+                    throw new Error('Impossible de créer l\'instance TX après init AudioContext');
                 }
-                log(`TX prêt (instance: ${ggInstance}, SR: ${actualSampleRate}Hz)`);
+                log(`TX prêt (instance: ${ggInstance}, SR: ${actualSampleRate}Hz, protocole: ${CONFIG.PROTOCOL_ID})`);
 
-                // 1) Extended sync beep sequence to "wake up" the receiver's analyser
-                log('🔔 Signal de synchronisation prolongé...');
-                await playBeep(1000, 0.3);
-                await sleep(200);
-                await playBeep(CONFIG.BEEP_FREQ, CONFIG.BEEP_DURATION);
-                await sleep(200);
-                await playBeep(CONFIG.BEEP_FREQ * 1.5, CONFIG.BEEP_DURATION);
-                await sleep(200);
-                await playBeep(CONFIG.BEEP_FREQ, CONFIG.BEEP_DURATION);
-                await sleep(600);  // longer pause before data starts
-
-                // 2) Header message
+                // 1) Send HEADER: "HDR:width:height:numColors:numPackets"
                 const hdr = `HDR:${width}:${height}:${CONFIG.NUM_COLORS}:${numPackets}`;
-                log(`→ Header: ${hdr} (${hdr.length} chars)`);
+                log(`→ Header: ${hdr}`);
                 const hdrWav = safeEncode(hdr);
                 await playWaveform(hdrWav);
-                await sleep(CONFIG.INTER_PACKET_DELAY);
+                log(`  ✓ Header envoyé (${(hdrWav.length / actualSampleRate).toFixed(1)}s)`);
+                await sleep(CONFIG.HEADER_DELAY);
 
-                // 3) Data packets
+                // 2) Send DATA packets
                 for (let i = 0; i < numPackets; i++) {
                     const start = i * CONFIG.CHUNK_SIZE;
                     const end = Math.min(start + CONFIG.CHUNK_SIZE, totalLength);
                     const chunk = binaryData.slice(start, end);
                     const b64 = toBase64(chunk);
 
-                    console.log(`[TX] Packet ${i+1}/${numPackets}: chunk=${chunk.length}B, b64=${b64.length} chars`);
-                    log(`→ Paquet ${i + 1}/${numPackets} (${chunk.length} oct → ${b64.length} b64)`);
+                    log(`→ Paquet ${i + 1}/${numPackets} (${chunk.length} oct → ${b64.length} chars b64)`);
 
                     const wav = safeEncode(b64);
                     await playWaveform(wav);
@@ -1101,13 +1042,15 @@
                     dom.progressFill.style.width = pct + '%';
                     dom.progressText.textContent = `${pct}% — Paquet ${i + 1}/${numPackets}`;
 
-                    await sleep(CONFIG.INTER_PACKET_DELAY);
+                    log(`  ✓ Paquet ${i + 1} envoyé (${(wav.length / actualSampleRate).toFixed(1)}s)`);
+                    await sleep(CONFIG.INTER_CHUNK_DELAY);
                 }
 
-                // 4) End marker
+                // 3) Send END marker
                 log('→ Marqueur END');
                 const endWav = safeEncode('END');
                 await playWaveform(endWav);
+                log('  ✓ Marqueur END envoyé');
 
                 dom.progressFill.style.width = '100%';
                 dom.progressText.textContent = '100% — Transmission complète ✅';
@@ -1115,7 +1058,6 @@
                 setStatus('Transmission terminée ✅');
 
             } catch (err) {
-                // Embind/WASM errors are often strings, not Error objects
                 const errMsg = (err && err.message) ? err.message : String(err);
                 log(`ERREUR de transmission: ${errMsg}`, 'error');
                 console.error('[TX] Full error:', err);
@@ -1161,18 +1103,18 @@
 
             try {
                 log('Demande d\'accès au microphone...');
-                // Don't force sampleRate in getUserMedia constraints
                 const stream = await navigator.mediaDevices.getUserMedia({
                     audio: {
                         echoCancellation: false,
                         noiseSuppression: false,
-                        autoGainControl: false
+                        autoGainControl: false,
                     }
                 });
 
                 startListening(stream);
             } catch (err) {
-                log(`Accès micro refusé: ${err.message}`, 'error');
+                const errMsg = err && err.message ? err.message : String(err);
+                log(`Accès micro refusé: ${errMsg}`, 'error');
                 setStatus('Erreur: accès micro refusé');
             }
         });
@@ -1200,32 +1142,43 @@
             const ctx = await ensureAudioCtx();
             const rxSampleRate = ctx.sampleRate;
             log(`Micro SR réel: ${rxSampleRate}Hz`, 'important');
-            console.log('[RX] AudioContext sampleRate:', rxSampleRate);
 
             // Create DEDICATED RX GGWave instance with the ACTUAL mic sample rate
             if (ggInstanceRx !== null && gg) {
                 try { gg.free(ggInstanceRx); } catch(e) {}
             }
             ggInstanceRx = createGGInstance(rxSampleRate);
-            log(`Instance RX dédiée créée (SR: ${rxSampleRate}Hz)`, 'success');
-            console.log('[RX] Dedicated GGWave RX instance created, id:', ggInstanceRx);
+            log(`Instance RX dédiée créée (id: ${ggInstanceRx}, SR: ${rxSampleRate}Hz)`, 'success');
 
+            // Audio pipeline: mic → GainNode → AnalyserNode → ScriptProcessor → (silence output)
             sourceNode = ctx.createMediaStreamSource(stream);
-            processorNode = ctx.createScriptProcessor(1024, 1, 1);
+
+            // SOFTWARE GAIN — amplifies mic signal for better detection
+            gainNode = ctx.createGain();
+            gainNode.gain.value = CONFIG.MIC_GAIN;
+            log(`Gain micro logiciel: ${CONFIG.MIC_GAIN}x`);
 
             // AnalyserNode for FFT visualizer + volume meter
             analyserNode = ctx.createAnalyser();
-            analyserNode.fftSize = 512;
-            analyserNode.smoothingTimeConstant = 0.6;
-            sourceNode.connect(analyserNode);
+            analyserNode.fftSize = 1024;
+            analyserNode.smoothingTimeConstant = 0.5;
 
-            sourceNode.connect(processorNode);
-            processorNode.connect(ctx.destination);
+            // ScriptProcessor for feeding samples to GGWave
+            processorNode = ctx.createScriptProcessor(CONFIG.PROCESSOR_BUFFER, 1, 1);
+
+            // Wire up: source → gain → analyser (for viz)
+            //          source → gain → processor → destination (muted)
+            sourceNode.connect(gainNode);
+            gainNode.connect(analyserNode);
+            gainNode.connect(processorNode);
+            processorNode.connect(ctx.destination); // required for onaudioprocess to fire
 
             processorNode.onaudioprocess = (e) => {
                 // Zero output to prevent feedback
                 const output = e.outputBuffer.getChannelData(0);
                 for (let i = 0; i < output.length; i++) output[i] = 0;
+
+                if (!isListening || ggInstanceRx === null) return;
 
                 // Feed audio samples to the DEDICATED RX instance
                 const input = new Float32Array(e.inputBuffer.getChannelData(0));
@@ -1233,27 +1186,34 @@
 
                 try {
                     const result = gg.decode(ggInstanceRx, input);
+
                     if (result && result.length > 0) {
-                        // === DEBUG: Signal detected! ===
                         const decoded = new Uint8Array(result);
+                        let textPreview = '';
+                        try {
+                            textPreview = new TextDecoder('utf-8').decode(decoded).substring(0, 60);
+                        } catch(e) {
+                            textPreview = `[${decoded.length} bytes binary]`;
+                        }
+
                         console.log('🎉 PAQUET REÇU!', {
                             length: decoded.length,
-                            firstBytes: Array.from(decoded.slice(0, 20)),
-                            asText: new TextDecoder().decode(decoded).substring(0, 50),
-                            decodeCallCount: decodeCallCount
+                            asText: textPreview,
+                            decodeCallCount
                         });
-                        log(`🎉 Signal détecté! (${decoded.length} octets, après ${decodeCallCount} appels decode)`, 'success');
+                        log(`🎉 Signal reçu! (${decoded.length} oct, appel #${decodeCallCount})`, 'success');
 
-                        // Visual feedback: border turns yellow on first detection
+                        // Visual feedback
                         dom.receiverCanvas.style.borderColor = '#ffff00';
                         dom.receiverCanvas.style.boxShadow = '0 0 30px rgba(255,255,0,0.5)';
 
                         onMessageDecoded(decoded);
                     }
                 } catch (err) {
-                    // Log occasional decode errors for debugging
-                    if (decodeCallCount % 500 === 0) {
-                        console.log('[RX] decode call #' + decodeCallCount + ', no signal yet');
+                    // Only log decode errors periodically to avoid spam
+                    if (decodeCallCount % 1000 === 0) {
+                        const msg = err && err.message ? err.message : String(err);
+                        console.log(`[RX] decode call #${decodeCallCount}, status: ${msg || 'no signal'}`);
                     }
                 }
             };
@@ -1261,7 +1221,6 @@
             // Start live FFT visualizer + volume meter animation loop
             const fftCtx = dom.fftCanvas.getContext('2d');
             const freqBuffer = new Uint8Array(analyserNode.frequencyBinCount);
-            const volBuffer = new Uint8Array(analyserNode.frequencyBinCount);
 
             function updateVisualizers() {
                 if (!isListening) return;
@@ -1273,7 +1232,7 @@
                 fftCtx.fillStyle = '#000';
                 fftCtx.fillRect(0, 0, cw, ch);
 
-                const barCount = 64;
+                const barCount = 80;
                 const barW = cw / barCount;
                 const step = Math.floor(freqBuffer.length / barCount);
                 for (let i = 0; i < barCount; i++) {
@@ -1289,7 +1248,7 @@
                 let sum = 0;
                 for (let i = 0; i < freqBuffer.length; i++) sum += freqBuffer[i];
                 const avg = sum / freqBuffer.length;
-                const pct = Math.min(100, Math.round((avg / 140) * 100));
+                const pct = Math.min(100, Math.round((avg / 100) * 100));
                 dom.volumeFill.style.width = pct + '%';
                 if (pct > 50) {
                     dom.volumeFill.style.boxShadow = '0 0 12px var(--green-glow-strong)';
@@ -1302,7 +1261,8 @@
             updateVisualizers();
 
             log('🎤 Écoute active — micro connecté', 'important');
-            log(`⚡ Decode appelé chaque 1024 samples (~${(1024/rxSampleRate*1000).toFixed(1)}ms)`);
+            log(`⚡ Buffer: ${CONFIG.PROCESSOR_BUFFER} samples (~${(CONFIG.PROCESSOR_BUFFER/rxSampleRate*1000).toFixed(1)}ms)`);
+            log(`🎚️ Gain: ${CONFIG.MIC_GAIN}x | Protocole attendu: ${CONFIG.PROTOCOL_ID}`);
             setStatus('Écoute en cours...');
         }
 
@@ -1318,6 +1278,10 @@
             if (analyserNode) {
                 try { analyserNode.disconnect(); } catch(e) {}
                 analyserNode = null;
+            }
+            if (gainNode) {
+                try { gainNode.disconnect(); } catch(e) {}
+                gainNode = null;
             }
             if (sourceNode) {
                 try { sourceNode.disconnect(); } catch(e) {}
@@ -1355,14 +1319,20 @@
         }
 
         function onMessageDecoded(data) {
-            const text = new TextDecoder('utf-8').decode(data);
+            let text;
+            try {
+                text = new TextDecoder('utf-8').decode(data);
+            } catch(e) {
+                log(`Erreur décodage texte: ${e.message}`, 'error');
+                return;
+            }
             console.log('[RX] Message decoded:', text.substring(0, 80), '(len=' + data.length + ')');
 
             // ── HDR message ──
             if (text.startsWith('HDR:')) {
                 const parts = text.split(':');
                 if (parts.length < 5) {
-                    log('Header invalide: ' + text, 'error');
+                    log('Header invalide (attendu HDR:W:H:C:N): ' + text, 'error');
                     return;
                 }
 
@@ -1373,7 +1343,13 @@
                 rxState.totalPackets = parseInt(parts[4]);
                 rxState.started = true;
 
-                // Setup canvas + visual feedback (border green = header received)
+                if (isNaN(rxState.width) || isNaN(rxState.height) || rxState.width <= 0 || rxState.height <= 0) {
+                    log(`Header contient des dimensions invalides: ${text}`, 'error');
+                    rxState.started = false;
+                    return;
+                }
+
+                // Setup canvas
                 dom.receiverCanvas.width = rxState.width;
                 dom.receiverCanvas.height = rxState.height;
                 dom.receiverCanvas.style.borderColor = '#00ff41';
@@ -1388,25 +1364,30 @@
                 dom.receiverInfo.textContent =
                     `Image: ${rxState.width}×${rxState.height} | ${rxState.numColors} couleurs | ${rxState.totalPackets} paquets`;
 
-                log(`📥 HEADER reçu: ${rxState.width}×${rxState.height}, ${rxState.numColors} c, ${rxState.totalPackets} paq`, 'success');
+                log(`📥 HEADER reçu: ${rxState.width}×${rxState.height}, ${rxState.numColors} coul, ${rxState.totalPackets} paq`, 'success');
                 return;
             }
 
             // ── END message ──
             if (text === 'END') {
-                rxState.started = false;
+                if (rxState) rxState.started = false;
                 dom.receiverInfo.textContent += ' ✅ TERMINÉ';
                 dom.receiverInfo.className = 'info-text success';
                 dom.rxProgressFill.style.width = '100%';
                 dom.rxProgressText.textContent = 'Réception complète ✅';
                 dom.receiverCanvas.classList.remove('active-glow');
+                dom.receiverCanvas.style.borderColor = '#00ff41';
+                dom.receiverCanvas.style.boxShadow = '0 0 30px rgba(0,255,65,0.4)';
                 log('═══ RÉCEPTION TERMINÉE ═══', 'success');
                 setStatus('Image reçue ✅');
                 return;
             }
 
             // ── DATA message ──
-            if (!rxState || !rxState.started) return;
+            if (!rxState || !rxState.started) {
+                log(`Données reçues mais pas de header actif (${data.length} oct). Ignoré.`, 'error');
+                return;
+            }
 
             try {
                 const chunk = fromBase64(text);
@@ -1419,13 +1400,15 @@
                 dom.rxProgressText.textContent =
                     `${pct}% — Paquet ${rxState.receivedPackets}/${rxState.totalPackets}`;
 
-                log(`📦 Paquet ${rxState.receivedPackets}/${rxState.totalPackets} (${chunk.length} oct)`);
+                log(`📦 Paquet ${rxState.receivedPackets}/${rxState.totalPackets} (${chunk.length} oct, total: ${rxState.buffer.length})`);
 
-                // Draw pixels progressively
+                // Draw pixels progressively — immediately on each chunk
                 drawProgressivePixels();
 
             } catch (err) {
-                log(`Erreur décodage base64: ${err.message}`, 'error');
+                const errMsg = err && err.message ? err.message : String(err);
+                log(`Erreur décodage base64: ${errMsg}`, 'error');
+                console.error('[RX] Base64 decode error:', err, 'Raw text:', text.substring(0, 40));
             }
         }
 
@@ -1494,12 +1477,15 @@
         }
 
         // ─── STARTUP ─────────────────────────────────────────
-        log('AudioTelekinesis v1.0 — Data over Sound', 'important');
+        log('AudioTelekinesis v2.0 — Data over Sound (refonte complète)', 'important');
         log('Chargement de GGWave...');
         const ok = await initGGWave();
         if (!ok) {
             dom.btnSender.disabled = true;
             dom.btnReceiver.disabled = true;
+            log('Application désactivée suite à l\'erreur d\'init.', 'error');
+        } else {
+            log(`Config: CHUNK_SIZE=${CONFIG.CHUNK_SIZE}, PROTOCOL=${CONFIG.PROTOCOL_ID}, VOLUME=${CONFIG.VOLUME}, GAIN=${CONFIG.MIC_GAIN}`, 'important');
         }
 
     })();
