@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AudioTelekinesis — Data over Sound</title>
-    <meta name="description" content="Transmettez des images via des ondes sonores audibles avec la technologie GGWave">
+    <title>AudioTelekinesis — Custom Protocol</title>
+    <meta name="description" content="Transmettez des images via des ondes sonores audibles avec un protocole FFT maison">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet">
@@ -312,7 +312,7 @@
             width: 0%;
             background: linear-gradient(90deg, var(--green-dim), var(--green));
             box-shadow: 0 0 10px var(--green-glow);
-            transition: width 0.4s ease;
+            transition: width 0.1s linear;
             position: relative;
         }
 
@@ -487,8 +487,8 @@
 
     <!-- Header -->
     <header>
-        <h1>AUDIO TELEKINESIS</h1>
-        <div class="subtitle">DATA ✦ OVER ✦ SOUND</div>
+        <h1>RAW ACOUSTICS</h1>
+        <div class="subtitle">PURE TONE COMMUNICATION PROTOCOL</div>
         <div class="status-line" id="status-line">
             <span class="dot" id="status-dot"></span>
             <span id="status-text">Initialisation...</span>
@@ -519,7 +519,7 @@
         <!-- Sound wave animation -->
         <div class="wave-anim hidden" id="wave-anim-tx"></div>
 
-        <button class="action-btn" id="btn-transmit" disabled>🔊 TRANSMETTRE</button>
+        <button class="action-btn" id="btn-transmit" disabled>🔊 TRANSMETTRE (BIPS PURE)</button>
 
         <div class="progress-wrapper" style="display:none;" id="progress-wrapper">
             <div class="progress-fill" id="progress-fill"></div>
@@ -529,7 +529,7 @@
 
     <!-- ===== RECEIVER PANEL ===== -->
     <div class="panel hidden" id="receiver-panel">
-        <div class="panel-title">// MODE RÉCEPTEUR</div>
+        <div class="panel-title">// MODE RÉCEPTEUR (FFT)</div>
 
         <div class="canvas-wrapper">
             <canvas id="receiver-canvas" class="canvas-scaled" width="320" height="200"></canvas>
@@ -539,10 +539,10 @@
         <div class="volume-label hidden" id="fft-label">🎙 SPECTRE AUDIO (FFT)</div>
         <canvas id="fft-canvas" class="hidden" width="320" height="60" style="display:block;margin:8px auto;border:1px solid rgba(0,255,65,0.3);border-radius:3px;background:#000;"></canvas>
 
-        <div class="info-text" id="receiver-info">En attente d'un signal...</div>
+        <div class="info-text" id="receiver-info">En attente d'un signal de calibration...</div>
 
         <!-- Live microphone volume meter -->
-        <div class="volume-label hidden" id="volume-label">🎙 NIVEAU MICRO</div>
+        <div class="volume-label hidden" id="volume-label">🎙 NIVEAU DB (DOMINANT)</div>
         <div class="volume-meter hidden" id="volume-meter">
             <div class="volume-meter-fill" id="volume-meter-fill"></div>
         </div>
@@ -562,27 +562,54 @@
     <div class="terminal-label">TERMINAL_LOG //</div>
     <div class="terminal" id="console-log"></div>
 
-    <!-- GGWave Library -->
-    <script src="https://cdn.jsdelivr.net/gh/ggerganov/ggwave/bindings/javascript/ggwave.js"></script>
-
     <script>
-    (async function AudioTelekinesis() {
+    (function AudioTelekinesisCustom() {
         'use strict';
 
-        // ─── CONFIG ───────────────────────────────────────────
+        // ─── CONFIGURATION DU PROTOCOLE ──────────────────────────────────
         const CONFIG = {
-            TARGET_WIDTH: 80,       // max image width in pixels
-            NUM_COLORS: 16,         // palette colors for quantization
-            CHUNK_SIZE: 64,         // raw bytes per chunk (base64 → ~88 chars, safe for ggwave ≤140)
-            VOLUME: 50,             // ggwave volume (0-100)
-            INTER_CHUNK_DELAY: 800, // ms silence between chunks
-            HEADER_DELAY: 1000,     // ms delay after header
-            MIC_GAIN: 3.0,          // software gain on microphone input
-            PROCESSOR_BUFFER: 4096, // ScriptProcessor buffer size (larger = more reliable)
-            // Protocol: 0=Audible Normal, 1=Audible Fast, 2=Audible Fastest
-            // We use Audible Normal for maximum robustness
-            PROTOCOL_ID: 1,         // Audible Fast — good balance of speed + reliability
+            TARGET_WIDTH: 40,       // Largeur max (40x40 = 1600 pixels pour garder un temps raisonnable)
+            
+            // Timings (en ms)
+            BEEP_ON_MS: 60,         // Durée d'émission d'un bip pour 1 couleur
+            BEEP_OFF_MS: 50,        // Silence entre les bips (garantit la baisse du signal pour le décodage)
+            HEADER_BEEP_MS: 100,    // Durée des bips systèmes (Sync, Header, etc.)
+            HEADER_BEEP_OFF_MS: 80,
+            SYNC_MS: 1500,          // Long bip initial pour ajuster le seuil de bruit
+            
+            // Fréquences fixes (en Hz)
+            FREQ_SYNC: 1000,
+            FREQ_HEADER: 1200,
+            FREQ_PIXELS: 1400,
+            FREQ_END: 1600,
+            FREQ_DATA_START: 2000,
+            FREQ_DATA_STEP: 150,    // Les 16 couleurs seront mappées de 2000Hz à 4250Hz
+            TOLERANCE: 45,          // Tolérance d'identification (en Hz +/-)
+            
+            // Audio Web API
+            FFT_SIZE: 2048,         // Taille buffer FFT (bonne résolution vs latence)
+            MIN_DB_THRESHOLD: -75   // Seuil de détection de base
         };
+
+        // Palette 16 couleurs standard
+        const PALETTE = [
+            [0, 0, 0],       // 0: Black
+            [0, 0, 170],     // 1: Dark Blue
+            [0, 170, 0],     // 2: Dark Green
+            [0, 170, 170],   // 3: Dark Cyan
+            [170, 0, 0],     // 4: Dark Red
+            [170, 0, 170],   // 5: Dark Magenta
+            [170, 85, 0],    // 6: Brown
+            [170, 170, 170], // 7: Light Gray
+            [85, 85, 85],    // 8: Dark Gray
+            [85, 85, 255],   // 9: Blue
+            [85, 255, 85],   // 10: Green
+            [85, 255, 255],  // 11: Cyan
+            [255, 85, 85],   // 12: Red
+            [255, 85, 255],  // 13: Magenta
+            [255, 255, 85],  // 14: Yellow
+            [255, 255, 255]  // 15: White
+        ];
 
         // ─── DOM REFERENCES ───────────────────────────────────
         const dom = {
@@ -617,24 +644,17 @@
             fftLabel:        document.getElementById('fft-label'),
         };
 
-        // ─── STATE ────────────────────────────────────────────
-        let gg = null;              // ggwave module
-        let ggInstance = null;      // ggwave instance id (TX)
-        let ggInstanceRx = null;    // ggwave instance id (RX)
-        let audioCtx = null;        // AudioContext
-        let imagePayload = null;    // { width, height, binaryData }
+        // ─── ETAT GLOBAL ──────────────────────────────────────────
+        let audioCtx = null;
+        let imagePayload = null;  // Contient width, height, pixels (array 0-15)
         let isTransmitting = false;
         let isListening = false;
         let mediaStream = null;
-        let processorNode = null;
-        let sourceNode = null;
-        let gainNode = null;
         let analyserNode = null;
-        let volumeAnimFrame = null;
-        let actualSampleRate = 48000;
-        let decodeCallCount = 0;
+        let animFrame = null;
+        let currentAudioSrc = null;
 
-        // ─── LOGGING ─────────────────────────────────────────
+        // ─── UTILITAIRES LOGS ET AFFICHAGE ────────────────────────
         function log(msg, type = '') {
             const line = document.createElement('div');
             line.className = 'log-line' + (type ? ' ' + type : '');
@@ -642,19 +662,15 @@
             line.textContent = `[${ts}] ${msg}`;
             dom.consoleLog.appendChild(line);
             dom.consoleLog.scrollTop = dom.consoleLog.scrollHeight;
-            if (type === 'error') {
-                console.error(`[AudioTelekinesis] ${msg}`);
-            } else {
-                console.log(`[AudioTelekinesis] ${msg}`);
-            }
+            if (type === 'error') console.error(`[Acoustic] ${msg}`);
+            else console.log(`[Acoustic] ${msg}`);
         }
 
         function setStatus(text) {
             dom.statusText.textContent = text;
         }
 
-        // ─── WAVE ANIMATION HELPER ───────────────────────────
-        function createWaveBars(container) {
+        function showWave(container) {
             container.innerHTML = '';
             for (let i = 0; i < 16; i++) {
                 const bar = document.createElement('div');
@@ -663,10 +679,6 @@
                 bar.style.height = `${5 + Math.random() * 20}px`;
                 container.appendChild(bar);
             }
-        }
-
-        function showWave(container) {
-            createWaveBars(container);
             container.classList.remove('hidden');
         }
 
@@ -674,178 +686,27 @@
             container.classList.add('hidden');
         }
 
-        // ─── GGWAVE INIT ─────────────────────────────────────
-        async function initGGWave() {
-            try {
-                if (typeof ggwave_factory === 'undefined') {
-                    throw new Error('ggwave_factory introuvable. Le CDN n\'a peut-être pas chargé le script.');
-                }
-
-                gg = await ggwave_factory();
-                log('Module GGWave chargé avec succès', 'success');
-
-                // Debug: log available protocol info
-                if (gg.ProtocolId) {
-                    const protoKeys = Object.keys(gg.ProtocolId);
-                    log(`Protocoles disponibles: ${protoKeys.join(', ')}`);
-                } else {
-                    log('ProtocolId enum non trouvé, utilisation d\'IDs numériques');
-                }
-
-                setStatus('Prêt — Choisissez un mode');
-                dom.statusDot.style.background = '#00ff41';
-                return true;
-
-            } catch (err) {
-                const errMsg = err && err.message ? err.message : String(err);
-                log(`ERREUR init GGWave: ${errMsg}`, 'error');
-                setStatus('Erreur d\'initialisation');
-                dom.statusDot.style.background = '#ff4444';
-                return false;
-            }
-        }
-
-        // Create GGWave instance for a specific sample rate
-        function createGGInstance(sampleRate) {
-            if (!gg) {
-                throw new Error('Module GGWave non chargé');
-            }
-            const params = gg.getDefaultParameters();
-            params.sampleRateInp = sampleRate;
-            params.sampleRateOut = sampleRate;
-            log(`GGWave instance créée (SR: ${sampleRate}Hz, samplesPerFrame: ${params.samplesPerFrame})`);
-            return gg.init(params);
-        }
-
-        // ─── AUDIO CONTEXT ───────────────────────────────────
         async function ensureAudioCtx() {
             if (!audioCtx) {
-                // Don't force sampleRate — let the system use its native rate
                 audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-                actualSampleRate = audioCtx.sampleRate;
-                log(`AudioContext créé (SR natif: ${actualSampleRate}Hz)`, 'important');
+                log(`AudioContext initialisé (SR: ${audioCtx.sampleRate}Hz)`, 'important');
             }
             if (audioCtx.state === 'suspended') {
                 await audioCtx.resume();
             }
-
-            // Create TX instance if needed
-            if (gg && ggInstance === null) {
-                ggInstance = createGGInstance(actualSampleRate);
-                log(`Instance TX prête (id: ${ggInstance})`);
-            }
-
             return audioCtx;
         }
 
-        // Play a raw ggwave waveform through speakers
-        async function playWaveform(waveform) {
-            const ctx = await ensureAudioCtx();
-            const buffer = ctx.createBuffer(1, waveform.length, actualSampleRate);
-            buffer.copyToChannel(waveform, 0);
-
-            const source = ctx.createBufferSource();
-            source.buffer = buffer;
-            source.connect(ctx.destination);
-
-            return new Promise(resolve => {
-                source.onended = resolve;
-                source.start();
-            });
-        }
-
-        // ─── BASE64 HELPERS ──────────────────────────────────
-        function toBase64(uint8arr) {
-            let binary = '';
-            for (let i = 0; i < uint8arr.length; i++) {
-                binary += String.fromCharCode(uint8arr[i]);
-            }
-            return btoa(binary);
-        }
-
-        function fromBase64(str) {
-            const binary = atob(str);
-            const bytes = new Uint8Array(binary.length);
-            for (let i = 0; i < binary.length; i++) {
-                bytes[i] = binary.charCodeAt(i);
-            }
-            return bytes;
-        }
-
-        // ─── IMAGE PROCESSING ────────────────────────────────
-
-        /**
-         * Median-cut color quantization
-         */
-        function medianCut(pixels, numColors) {
-            function getRange(bucket) {
-                let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
-                for (const p of bucket) {
-                    if (p[0] < minR) minR = p[0]; if (p[0] > maxR) maxR = p[0];
-                    if (p[1] < minG) minG = p[1]; if (p[1] > maxG) maxG = p[1];
-                    if (p[2] < minB) minB = p[2]; if (p[2] > maxB) maxB = p[2];
-                }
-                return { rr: maxR - minR, rg: maxG - minG, rb: maxB - minB };
-            }
-
-            function splitBucket(bucket) {
-                const { rr, rg, rb } = getRange(bucket);
-                const ch = (rr >= rg && rr >= rb) ? 0 : (rg >= rr && rg >= rb) ? 1 : 2;
-                bucket.sort((a, b) => a[ch] - b[ch]);
-                const mid = bucket.length >> 1;
-                return [bucket.slice(0, mid), bucket.slice(mid)];
-            }
-
-            let buckets = [pixels.map(p => [p[0], p[1], p[2]])];
-
-            while (buckets.length < numColors) {
-                let maxRange = -1, maxIdx = 0;
-                for (let i = 0; i < buckets.length; i++) {
-                    if (buckets[i].length < 2) continue;
-                    const { rr, rg, rb } = getRange(buckets[i]);
-                    const range = Math.max(rr, rg, rb);
-                    if (range > maxRange) { maxRange = range; maxIdx = i; }
-                }
-                if (maxRange <= 0) break;
-                const [a, b] = splitBucket(buckets[maxIdx]);
-                buckets.splice(maxIdx, 1, a, b);
-            }
-
-            // Compute palette (average of each bucket)
-            const palette = buckets.map(bucket => {
-                if (!bucket.length) return [0, 0, 0];
-                let sr = 0, sg = 0, sb = 0;
-                for (const p of bucket) { sr += p[0]; sg += p[1]; sb += p[2]; }
-                const n = bucket.length;
-                return [Math.round(sr / n), Math.round(sg / n), Math.round(sb / n)];
-            });
-
-            while (palette.length < numColors) palette.push([0, 0, 0]);
-            if (palette.length > numColors) palette.length = numColors;
-
-            // Map pixels to nearest palette index
-            const indices = new Uint8Array(pixels.length);
-            for (let i = 0; i < pixels.length; i++) {
-                const pr = pixels[i][0], pg = pixels[i][1], pb = pixels[i][2];
-                let bestD = Infinity, bestI = 0;
-                for (let j = 0; j < palette.length; j++) {
-                    const dr = pr - palette[j][0], dg = pg - palette[j][1], db = pb - palette[j][2];
-                    const d = dr * dr + dg * dg + db * db;
-                    if (d < bestD) { bestD = d; bestI = j; }
-                }
-                indices[i] = bestI;
-            }
-
-            return { palette, indices };
+        // ─── TRAITEMENT D'IMAGE (EMETTEUR) ────────────────────────
+        function colorDistance(c1, c2) {
+            return Math.pow(c1[0]-c2[0], 2) + Math.pow(c1[1]-c2[1], 2) + Math.pow(c1[2]-c2[2], 2);
         }
 
         function processImage(img) {
-            // Smart resize: downscale to TARGET_WIDTH if larger, keep original if smaller
             const w = img.width > CONFIG.TARGET_WIDTH ? CONFIG.TARGET_WIDTH : img.width;
             const scale = w / img.width;
             const h = Math.round(img.height * scale);
 
-            // Resize via offscreen canvas
             const offCanvas = document.createElement('canvas');
             offCanvas.width = w;
             offCanvas.height = h;
@@ -853,65 +714,62 @@
             offCtx.drawImage(img, 0, 0, w, h);
 
             const rawData = offCtx.getImageData(0, 0, w, h);
-            const pixels = [];
-            for (let i = 0; i < rawData.data.length; i += 4) {
-                pixels.push([rawData.data[i], rawData.data[i + 1], rawData.data[i + 2]]);
-            }
-
-            log(`Redimensionnement: ${img.width}×${img.height} → ${w}×${h}`);
-            log(`Quantification en ${CONFIG.NUM_COLORS} couleurs...`);
-
-            const { palette, indices } = medianCut(pixels, CONFIG.NUM_COLORS);
-
-            // Draw quantized preview
+            const pixelIndices = [];
+            
+            // Preview
             dom.previewCanvas.width = w;
             dom.previewCanvas.height = h;
             const pCtx = dom.previewCanvas.getContext('2d');
             const pImg = pCtx.createImageData(w, h);
-            for (let i = 0; i < indices.length; i++) {
-                const c = palette[indices[i]];
-                pImg.data[i * 4] = c[0];
-                pImg.data[i * 4 + 1] = c[1];
-                pImg.data[i * 4 + 2] = c[2];
-                pImg.data[i * 4 + 3] = 255;
+
+            for (let i = 0; i < rawData.data.length; i += 4) {
+                const r = rawData.data[i];
+                const g = rawData.data[i+1];
+                const b = rawData.data[i+2];
+                const a = rawData.data[i+3];
+                
+                let bestIdx = 0;
+                
+                if (a < 128) {
+                    bestIdx = 15; // Tranparent rendu comme Blanc
+                } else {
+                    let bestDist = Infinity;
+                    for(let p = 0; p < 16; p++) {
+                        const dist = colorDistance([r,g,b], PALETTE[p]);
+                        if (dist < bestDist) {
+                            bestDist = dist;
+                            bestIdx = p;
+                        }
+                    }
+                }
+                
+                pixelIndices.push(bestIdx);
+                
+                pImg.data[i] = PALETTE[bestIdx][0];
+                pImg.data[i+1] = PALETTE[bestIdx][1];
+                pImg.data[i+2] = PALETTE[bestIdx][2];
+                pImg.data[i+3] = 255;
             }
+            
             pCtx.putImageData(pImg, 0, 0);
             dom.previewWrapper.style.display = 'block';
-
-            // Pack pixel data (4 bits per pixel, high nibble first)
-            const pixelBytes = new Uint8Array(Math.ceil(indices.length / 2));
-            for (let i = 0; i < indices.length; i += 2) {
-                const hi = indices[i] & 0x0F;
-                const lo = (i + 1 < indices.length) ? (indices[i + 1] & 0x0F) : 0;
-                pixelBytes[i >> 1] = (hi << 4) | lo;
-            }
-
-            // Build binary blob: palette (numColors*3) + pixelData
-            const paletteBytes = new Uint8Array(CONFIG.NUM_COLORS * 3);
-            for (let i = 0; i < CONFIG.NUM_COLORS; i++) {
-                paletteBytes[i * 3] = palette[i][0];
-                paletteBytes[i * 3 + 1] = palette[i][1];
-                paletteBytes[i * 3 + 2] = palette[i][2];
-            }
-
-            const totalLen = paletteBytes.length + pixelBytes.length;
-            const binaryData = new Uint8Array(totalLen);
-            binaryData.set(paletteBytes, 0);
-            binaryData.set(pixelBytes, paletteBytes.length);
-
-            const numPackets = Math.ceil(totalLen / CONFIG.CHUNK_SIZE);
-            const estSeconds = Math.round(numPackets * ((CONFIG.INTER_CHUNK_DELAY / 1000) + 2.5) + 3);
-
-            imagePayload = { width: w, height: h, binaryData, totalLength: totalLen };
-
-            dom.senderInfo.textContent =
-                `${w}×${h} px | ${CONFIG.NUM_COLORS} couleurs | ${totalLen} oct | ${numPackets} paquets (~${estSeconds}s)`;
+            
+            imagePayload = { width: w, height: h, pixels: pixelIndices };
+            
+            // Estimation temps total
+            const headerMs = CONFIG.SYNC_MS + 200 + 100 + 
+                             4 * (CONFIG.HEADER_BEEP_MS + CONFIG.HEADER_BEEP_OFF_MS) + 400;
+            const dataMs = pixelIndices.length * (CONFIG.BEEP_ON_MS + CONFIG.BEEP_OFF_MS);
+            const estSeconds = Math.round((headerMs + dataMs) / 1000);
+            
+            dom.senderInfo.textContent = 
+                `${w}×${h} px | Palette fixe 16 couleurs | ${pixelIndices.length} pixels | ~${Math.floor(estSeconds/60)}m ${String(estSeconds%60).padStart(2, '0')}s`;
 
             dom.btnTransmit.disabled = false;
-            log(`Image prête: ${totalLen} octets, ${numPackets} paquets`, 'success');
+            log(`Image prête. ${pixelIndices.length} pixels encodés en indices.`, 'success');
         }
 
-        // ─── MODE SELECTION ──────────────────────────────────
+        // ─── EVENEMENTS BOUTONS ────────────────────────
         dom.btnSender.addEventListener('click', () => {
             dom.senderPanel.classList.remove('hidden');
             dom.receiverPanel.classList.add('hidden');
@@ -927,172 +785,321 @@
             dom.senderPanel.classList.add('hidden');
             dom.btnReceiver.classList.add('active');
             dom.btnSender.classList.remove('active');
-            log('Mode Récepteur activé', 'important');
+            log('Mode Récepteur FFT activé', 'important');
             setStatus('Récepteur — Appuyez sur Écouter');
-            initReceiverCanvas();
+            initReceiverCanvas(80, 80);
         });
 
-        // ─── FILE INPUT ──────────────────────────────────────
         dom.fileInput.addEventListener('change', (e) => {
             const file = e.target.files[0];
             if (!file) return;
-            log(`Fichier sélectionné: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`);
+            log(`Fichier: ${file.name}`);
             dom.fileLabel.textContent = `📂 ${file.name}`;
 
             const img = new Image();
-            img.onload = () => {
-                processImage(img);
-                URL.revokeObjectURL(img.src);
-            };
-            img.onerror = () => {
-                log('Erreur de chargement de l\'image', 'error');
-            };
+            img.onload = () => { processImage(img); URL.revokeObjectURL(img.src); };
             img.src = URL.createObjectURL(file);
         });
 
-        // ─── TRANSMISSION ────────────────────────────────────
-
-        /**
-         * Safely encode a string payload via ggwave.
-         * Returns a Float32Array waveform or throws with an explicit error.
-         */
-        function safeEncode(payload) {
-            // Validate state
-            if (!gg) {
-                throw new Error('Module GGWave non chargé. Impossible d\'encoder.');
-            }
-            if (ggInstance === null || ggInstance === undefined) {
-                throw new Error('Instance GGWave TX non initialisée. Appelez ensureAudioCtx() d\'abord.');
-            }
-            if (typeof payload !== 'string' || payload.length === 0) {
-                throw new Error(`Payload invalide: type=${typeof payload}, length=${payload ? payload.length : 0}`);
-            }
-            if (payload.length > 140) {
-                throw new Error(`Payload trop long (${payload.length} chars, max 140). Réduisez la taille des chunks.`);
-            }
-
-            console.log(`[TX] Encoding: "${payload.substring(0, 40)}${payload.length > 40 ? '...' : ''}" (${payload.length} chars, protocol=${CONFIG.PROTOCOL_ID}, vol=${CONFIG.VOLUME})`);
-
-            let waveform;
-            try {
-                waveform = gg.encode(ggInstance, payload, CONFIG.PROTOCOL_ID, CONFIG.VOLUME);
-            } catch (encErr) {
-                const msg = encErr && encErr.message ? encErr.message : String(encErr);
-                throw new Error(`gg.encode() a échoué: ${msg} (payload: ${payload.length} chars, protocol: ${CONFIG.PROTOCOL_ID})`);
-            }
-
-            if (!waveform || waveform.length === 0) {
-                throw new Error(`gg.encode() a retourné un waveform vide (payload: ${payload.length} chars). Vérifiez le protocole (${CONFIG.PROTOCOL_ID}).`);
-            }
-
-            const float32 = new Float32Array(waveform);
-            console.log(`[TX] Encode OK: waveform ${float32.length} samples (${(float32.length / actualSampleRate).toFixed(2)}s)`);
-            return float32;
-        }
-
-        /**
-         * Main transmission function — queue-based, sends header then data chunks
-         */
+        // ─── EMISSION GENERATEUR AUDIO (OFFLINE) ────────────────────────
         dom.btnTransmit.addEventListener('click', async () => {
-            if (!imagePayload || isTransmitting || !gg) return;
-
+            if (!imagePayload || isTransmitting) return;
+            
             isTransmitting = true;
             dom.btnTransmit.disabled = true;
             dom.progressWrapper.style.display = 'block';
             dom.progressFill.style.width = '0%';
+            
+            log('═══ GÉNÉRATION AUDIO (PROTCOLE CUSTO) ═══', 'important');
+            setStatus('Génération du signal asynchrone...');
+            
+            const { width, height, pixels } = imagePayload;
+            await ensureAudioCtx();
+            const sampleRate = audioCtx.sampleRate;
+            
+            // Calcul des durées exactes pour le buffer
+            const dataDurationMs = pixels.length * (CONFIG.BEEP_ON_MS + CONFIG.BEEP_OFF_MS);
+            const headerDurationMs = CONFIG.SYNC_MS + 200 + 
+                                     CONFIG.HEADER_BEEP_MS + CONFIG.HEADER_BEEP_OFF_MS + 
+                                     4 * (CONFIG.HEADER_BEEP_MS + CONFIG.HEADER_BEEP_OFF_MS) + 
+                                     CONFIG.HEADER_BEEP_MS + 400; 
+            const endDurationMs = CONFIG.HEADER_BEEP_MS + 100;
+            
+            const totalDurationMs = headerDurationMs + dataDurationMs + endDurationMs;
+            const totalSamples = Math.ceil((totalDurationMs / 1000) * sampleRate);
 
-            const { binaryData, totalLength, width, height } = imagePayload;
-            const numPackets = Math.ceil(totalLength / CONFIG.CHUNK_SIZE);
+            const buffer = audioCtx.createBuffer(1, totalSamples, sampleRate);
+            const channel = buffer.getChannelData(0);
+            let offsetSamples = 0;
 
-            log('═══ DÉBUT DE LA TRANSMISSION ═══', 'important');
-            log(`Image: ${width}×${height}, ${totalLength} octets, ${numPackets} paquets`);
+            function writeBeep(freq, durationMs, amplitude=0.4) {
+                const samples = Math.floor((durationMs / 1000) * sampleRate);
+                for(let i=0; i<samples; i++) {
+                    let env = 1; // Enveloppe trapézoïdale pour éviter les "clics"
+                    const ramp = Math.min(200, samples / 4);
+                    if (i < ramp) env = i / ramp;
+                    else if (i > samples - ramp) env = (samples - i) / ramp;
+                    channel[offsetSamples + i] = amplitude * env * Math.sin(2 * Math.PI * freq * i / sampleRate);
+                }
+                offsetSamples += samples;
+            }
+
+            function writeSilence(durationMs) {
+                offsetSamples += Math.floor((durationMs / 1000) * sampleRate);
+            }
+
+            // --- SEQUENCAGE AUDIO ---
+            
+            // 1. SYNC (Calibration)
+            writeBeep(CONFIG.FREQ_SYNC, CONFIG.SYNC_MS);
+            writeSilence(200);
+
+            // 2. HEADER START
+            writeBeep(CONFIG.FREQ_HEADER, CONFIG.HEADER_BEEP_MS);
+            writeSilence(CONFIG.HEADER_BEEP_OFF_MS);
+
+            // 3. DIMENSIONS (4 nibbles : wHi, wLo, hHi, hLo) en utilisant les fréquences de data
+            const wHi = (width >> 4) & 0x0F;
+            const wLo = width & 0x0F;
+            const hHi = (height >> 4) & 0x0F;
+            const hLo = height & 0x0F;
+
+            [wHi, wLo, hHi, hLo].forEach(nibble => {
+                const freq = CONFIG.FREQ_DATA_START + nibble * CONFIG.FREQ_DATA_STEP;
+                writeBeep(freq, CONFIG.HEADER_BEEP_MS);
+                writeSilence(CONFIG.HEADER_BEEP_OFF_MS);
+            });
+
+            // 4. PIXELS START
+            writeBeep(CONFIG.FREQ_PIXELS, CONFIG.HEADER_BEEP_MS);
+            writeSilence(400); // Repos avant l'avalanche de pixels
+
+            // 5. PIXELS DATA
+            for(let i = 0; i < pixels.length; i++) {
+                const freq = CONFIG.FREQ_DATA_START + pixels[i] * CONFIG.FREQ_DATA_STEP;
+                writeBeep(freq, CONFIG.BEEP_ON_MS);
+                writeSilence(CONFIG.BEEP_OFF_MS);
+            }
+
+            // 6. END
+            writeBeep(CONFIG.FREQ_END, CONFIG.HEADER_BEEP_MS);
+            
+            log(`Audio généré. Taille du son: ${(totalDurationMs/1000).toFixed(1)}s`, 'important');
             setStatus('Transmission en cours...');
             showWave(dom.waveAnimTx);
             dom.previewCanvas.classList.add('active-glow');
 
-            try {
-                // 0) Ensure AudioContext + GGWave instance
-                await ensureAudioCtx();
-                if (ggInstance === null) {
-                    throw new Error('Impossible de créer l\'instance TX après init AudioContext');
+            currentAudioSrc = audioCtx.createBufferSource();
+            currentAudioSrc.buffer = buffer;
+            currentAudioSrc.connect(audioCtx.destination);
+            
+            const startTime = audioCtx.currentTime;
+            currentAudioSrc.start();
+
+            // Boucle de progression UI
+            const progressInterval = setInterval(() => {
+                const elapsed = audioCtx.currentTime - startTime;
+                const total = totalDurationMs / 1000;
+                const pct = Math.max(0, Math.min(100, (elapsed / total) * 100));
+                
+                dom.progressFill.style.width = pct + '%';
+                
+                const pixelsSentTime = (elapsed * 1000) - headerDurationMs;
+                let pixelsSent = 0;
+                if (pixelsSentTime > 0) {
+                    pixelsSent = Math.floor(pixelsSentTime / (CONFIG.BEEP_ON_MS + CONFIG.BEEP_OFF_MS));
                 }
-                log(`TX prêt (instance: ${ggInstance}, SR: ${actualSampleRate}Hz, protocole: ${CONFIG.PROTOCOL_ID})`);
+                pixelsSent = Math.min(pixels.length, Math.max(0, pixelsSent));
+                
+                dom.progressText.textContent = `${pct.toFixed(1)}% — Pixel ${pixelsSent}/${pixels.length}`;
+            }, 100);
 
-                // 1) Send HEADER: "HDR:width:height:numColors:numPackets"
-                const hdr = `HDR:${width}:${height}:${CONFIG.NUM_COLORS}:${numPackets}`;
-                log(`→ Header: ${hdr}`);
-                const hdrWav = safeEncode(hdr);
-                await playWaveform(hdrWav);
-                log(`  ✓ Header envoyé (${(hdrWav.length / actualSampleRate).toFixed(1)}s)`);
-                await sleep(CONFIG.HEADER_DELAY);
-
-                // 2) Send DATA packets
-                for (let i = 0; i < numPackets; i++) {
-                    const start = i * CONFIG.CHUNK_SIZE;
-                    const end = Math.min(start + CONFIG.CHUNK_SIZE, totalLength);
-                    const chunk = binaryData.slice(start, end);
-                    const b64 = toBase64(chunk);
-
-                    log(`→ Paquet ${i + 1}/${numPackets} (${chunk.length} oct → ${b64.length} chars b64)`);
-
-                    const wav = safeEncode(b64);
-                    await playWaveform(wav);
-
-                    const pct = ((i + 1) / numPackets * 100).toFixed(0);
-                    dom.progressFill.style.width = pct + '%';
-                    dom.progressText.textContent = `${pct}% — Paquet ${i + 1}/${numPackets}`;
-
-                    log(`  ✓ Paquet ${i + 1} envoyé (${(wav.length / actualSampleRate).toFixed(1)}s)`);
-                    await sleep(CONFIG.INTER_CHUNK_DELAY);
-                }
-
-                // 3) Send END marker
-                log('→ Marqueur END');
-                const endWav = safeEncode('END');
-                await playWaveform(endWav);
-                log('  ✓ Marqueur END envoyé');
-
+            currentAudioSrc.onended = () => {
+                clearInterval(progressInterval);
                 dom.progressFill.style.width = '100%';
-                dom.progressText.textContent = '100% — Transmission complète ✅';
+                dom.progressText.textContent = '100% — Transmission terminée ✅';
                 log('═══ TRANSMISSION TERMINÉE ═══', 'success');
                 setStatus('Transmission terminée ✅');
-
-            } catch (err) {
-                const errMsg = (err && err.message) ? err.message : String(err);
-                log(`ERREUR de transmission: ${errMsg}`, 'error');
-                console.error('[TX] Full error:', err);
-                setStatus('Erreur de transmission');
-            }
-
-            hideWave(dom.waveAnimTx);
-            dom.previewCanvas.classList.remove('active-glow');
-            isTransmitting = false;
-            dom.btnTransmit.disabled = false;
+                
+                hideWave(dom.waveAnimTx);
+                dom.previewCanvas.classList.remove('active-glow');
+                isTransmitting = false;
+                dom.btnTransmit.disabled = false;
+                currentAudioSrc = null;
+            };
         });
 
-        // ─── RECEPTION ───────────────────────────────────────
-        let rxState = null;
 
-        function initReceiverCanvas() {
+        // ─── RECEPTION (MOTEUR D'ECOUTE A FREQUENCES PURES) ────────────────────────
+
+        let rxMode = 'IDLE'; 
+        let currentTone = null;
+        let toneFrames = 0;
+        let toneTriggered = false;
+        let silenceFrames = 0;
+        let syncMaxDb = -Infinity;
+        let baselineThreshold = CONFIG.MIN_DB_THRESHOLD;
+
+        let wHi = 0, wLo = 0, hHi = 0, hLo = 0;
+        let imageW = 0, imageH = 0;
+        let pixelsReceived = 0;
+
+        function initReceiverCanvas(w, h) {
             const ctx = dom.receiverCanvas.getContext('2d');
-            dom.receiverCanvas.width = 320;
-            dom.receiverCanvas.height = 200;
+            dom.receiverCanvas.width = w;
+            dom.receiverCanvas.height = h;
             ctx.fillStyle = '#000';
-            ctx.fillRect(0, 0, 320, 200);
-
-            // Draw waiting text
-            ctx.fillStyle = '#003300';
-            ctx.font = '14px "Share Tech Mono"';
-            ctx.textAlign = 'center';
-            ctx.fillText('EN ATTENTE DE SIGNAL...', 160, 100);
+            ctx.fillRect(0, 0, w, h);
+            
+            if(w === 80) { // Initial placeholder
+                ctx.fillStyle = '#003300';
+                ctx.font = '8px "Share Tech Mono"';
+                ctx.textAlign = 'center';
+                ctx.fillText('EN ATTENTE...', 40, 40);
+            }
         }
 
-        function resetRxState() {
-            rxState = {
-                width: 0, height: 0, numColors: 0,
-                totalPackets: 0, receivedPackets: 0,
-                buffer: [], palette: null, started: false
-            };
+        function resetReceiverState() {
+            rxMode = 'IDLE';
+            currentTone = null;
+            toneFrames = 0;
+            toneTriggered = false;
+            silenceFrames = 0;
+            syncMaxDb = -Infinity;
+            baselineThreshold = CONFIG.MIN_DB_THRESHOLD;
+            imageW = 0; imageH = 0;
+            pixelsReceived = 0;
+        }
+
+        // Classe de frequence vers Identifiant de ton
+        function classifyFrequency(f) {
+            if (f < 800 || f > 4500) return null;
+
+            if (Math.abs(f - CONFIG.FREQ_SYNC) <= CONFIG.TOLERANCE) return 'SYNC';
+            if (Math.abs(f - CONFIG.FREQ_HEADER) <= CONFIG.TOLERANCE) return 'HEADER';
+            if (Math.abs(f - CONFIG.FREQ_PIXELS) <= CONFIG.TOLERANCE) return 'PIXELS';
+            if (Math.abs(f - CONFIG.FREQ_END) <= CONFIG.TOLERANCE) return 'END';
+            
+            for(let i = 0; i < 16; i++) {
+                const targetF = CONFIG.FREQ_DATA_START + (i * CONFIG.FREQ_DATA_STEP);
+                if (Math.abs(f - targetF) <= CONFIG.TOLERANCE) {
+                    return i; // 0 à 15 (Index couleur/palette)
+                }
+            }
+            return null;
+        }
+
+        function processTone(fId, db) {
+            switch(rxMode) {
+                case 'IDLE':
+                    if (fId === 'SYNC') {
+                        log('Signal SYNC détecté. Calibration en cours...', 'important');
+                        rxMode = 'SYNC_MEASURE';
+                        syncMaxDb = db;
+                        dom.receiverCanvas.style.borderColor = '#ffff00'; // Yellow
+                    }
+                    break;
+                    
+                case 'WAIT_HEADER':
+                    if (fId === 'HEADER') {
+                        log('Début du Header structuré.', 'success');
+                        rxMode = 'READ_WIDTH_HI';
+                    }
+                    break;
+                    
+                case 'READ_WIDTH_HI':
+                    if (typeof fId === 'number') { wHi = fId; rxMode = 'READ_WIDTH_LO'; }
+                    break;
+                case 'READ_WIDTH_LO':
+                    if (typeof fId === 'number') { wLo = fId; rxMode = 'READ_HEIGHT_HI'; }
+                    break;
+                case 'READ_HEIGHT_HI':
+                    if (typeof fId === 'number') { hHi = fId; rxMode = 'READ_HEIGHT_LO'; }
+                    break;
+                case 'READ_HEIGHT_LO':
+                    if (typeof fId === 'number') { 
+                        hLo = fId; 
+                        imageW = (wHi << 4) | wLo;
+                        imageH = (hHi << 4) | hLo;
+                        log(`Dimensions décodées : ${imageW}x${imageH}`);
+                        
+                        if (imageW > 0 && imageH > 0) {
+                            initReceiverCanvas(imageW, imageH);
+                            dom.rxProgressWrap.style.display = 'block';
+                            dom.receiverInfo.textContent = `Image ${imageW}x${imageH}`;
+                            dom.receiverCanvas.style.borderColor = '#00ff41'; // Green
+                            rxMode = 'WAIT_PIXELS';
+                        } else {
+                            log('Dimensions nulles. Reset.', 'error');
+                            rxMode = 'IDLE';
+                        }
+                    }
+                    break;
+                    
+                case 'WAIT_PIXELS':
+                    if (fId === 'PIXELS') {
+                        log('Avalanche de pixels en approche !', 'success');
+                        rxMode = 'READ_PIXELS';
+                        pixelsReceived = 0;
+                    }
+                    break;
+                    
+                case 'READ_PIXELS':
+                    if (fId === 'END') {
+                        log('Signal END (Fin de transmission)', 'success');
+                        endReception();
+                    } else if (typeof fId === 'number') {
+                        drawPixel(pixelsReceived, fId);
+                        pixelsReceived++;
+                        
+                        if (pixelsReceived >= imageW * imageH) {
+                            endReception();
+                        }
+                    }
+                    break;
+            }
+        }
+
+        function endReception() {
+            rxMode = 'IDLE';
+            dom.receiverCanvas.classList.remove('active-glow');
+            dom.rxProgressFill.style.width = '100%';
+            dom.rxProgressText.textContent = `Terminé ✅ (${pixelsReceived} pixels)`;
+            dom.receiverInfo.className = 'info-text success';
+            dom.receiverInfo.textContent += ' (COMPLET)';
+            dom.receiverCanvas.style.boxShadow = '0 0 30px rgba(0,255,65,0.7)';
+        }
+
+        function drawPixel(index, colorId) {
+            const x = index % imageW;
+            const y = Math.floor(index / imageW);
+            
+            if (y >= imageH) return;
+            
+            const color = PALETTE[colorId];
+            if (color) {
+                const ctx = dom.receiverCanvas.getContext('2d');
+                ctx.fillStyle = `rgb(${color[0]}, ${color[1]}, ${color[2]})`;
+                ctx.fillRect(x, y, 1, 1);
+                
+                // Dessine un indicateur de scanline très léger
+                if (x === 0 && y + 1 < imageH) {
+                    ctx.fillStyle = 'rgba(0, 255, 65, 0.4)';
+                    ctx.fillRect(0, y + 1, imageW, 1);
+                }
+
+                const total = imageW * imageH;
+                const pct = Math.min(100, Math.round(((index + 1) / total) * 100));
+                dom.rxProgressFill.style.width = pct + '%';
+                dom.rxProgressText.textContent = `${pct}% — Pixel ${index + 1}/${total}`;
+            }
+        }
+
+        function finalizeSyncMeasure() {
+            baselineThreshold = syncMaxDb - 20; // Le seuil adapté est 20dB sous le volume max du bip SYNC
+            if (baselineThreshold < -80) baselineThreshold = -80; // Hard clamp minimum
+            log(`Seuil dynamique calculé: ${baselineThreshold.toFixed(1)} dB`, 'success');
+            rxMode = 'WAIT_HEADER';
         }
 
         dom.btnListen.addEventListener('click', async () => {
@@ -1100,133 +1107,123 @@
                 stopListening();
                 return;
             }
-
             try {
-                log('Demande d\'accès au microphone...');
                 const stream = await navigator.mediaDevices.getUserMedia({
-                    audio: {
-                        echoCancellation: false,
-                        noiseSuppression: false,
-                        autoGainControl: false,
-                    }
+                    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
                 });
-
                 startListening(stream);
             } catch (err) {
-                const errMsg = err && err.message ? err.message : String(err);
-                log(`Accès micro refusé: ${errMsg}`, 'error');
-                setStatus('Erreur: accès micro refusé');
+                log(`Accès micro refusé: ${err.message}`, 'error');
+                setStatus('Erreur micro');
             }
         });
 
         async function startListening(stream) {
             isListening = true;
             mediaStream = stream;
-            decodeCallCount = 0;
-            resetRxState();
-            initReceiverCanvas();
+            resetReceiverState();
+            initReceiverCanvas(80, 80);
 
             dom.btnListen.textContent = '⏹ ARRÊTER';
             dom.btnListen.classList.add('stop');
-            dom.receiverInfo.textContent = 'Écoute active... En attente d\'un signal.';
+            dom.receiverInfo.textContent = 'En écoute... En attente du bip long de synchronisation.';
             dom.receiverInfo.className = 'info-text';
             showWave(dom.waveAnimRx);
             dom.receiverCanvas.classList.add('active-glow');
-
-            // Show live volume meter + FFT
+            
             dom.volumeMeter.classList.remove('hidden');
             dom.volumeLabel.classList.remove('hidden');
             dom.fftCanvas.classList.remove('hidden');
             dom.fftLabel.classList.remove('hidden');
 
             const ctx = await ensureAudioCtx();
-            const rxSampleRate = ctx.sampleRate;
-            log(`Micro SR réel: ${rxSampleRate}Hz`, 'important');
-
-            // Create DEDICATED RX GGWave instance with the ACTUAL mic sample rate
-            if (ggInstanceRx !== null && gg) {
-                try { gg.free(ggInstanceRx); } catch(e) {}
-            }
-            ggInstanceRx = createGGInstance(rxSampleRate);
-            log(`Instance RX dédiée créée (id: ${ggInstanceRx}, SR: ${rxSampleRate}Hz)`, 'success');
-
-            // Audio pipeline: mic → GainNode → AnalyserNode → ScriptProcessor → (silence output)
-            sourceNode = ctx.createMediaStreamSource(stream);
-
-            // SOFTWARE GAIN — amplifies mic signal for better detection
-            gainNode = ctx.createGain();
-            gainNode.gain.value = CONFIG.MIC_GAIN;
-            log(`Gain micro logiciel: ${CONFIG.MIC_GAIN}x`);
-
-            // AnalyserNode for FFT visualizer + volume meter
+            const source = ctx.createMediaStreamSource(stream);
+            
             analyserNode = ctx.createAnalyser();
-            analyserNode.fftSize = 1024;
-            analyserNode.smoothingTimeConstant = 0.5;
+            analyserNode.fftSize = CONFIG.FFT_SIZE;
+            analyserNode.smoothingTimeConstant = 0.5; // Rapide réactivité
+            
+            source.connect(analyserNode);
 
-            // ScriptProcessor for feeding samples to GGWave
-            processorNode = ctx.createScriptProcessor(CONFIG.PROCESSOR_BUFFER, 1, 1);
-
-            // Wire up: source → gain → analyser (for viz)
-            //          source → gain → processor → destination (muted)
-            sourceNode.connect(gainNode);
-            gainNode.connect(analyserNode);
-            gainNode.connect(processorNode);
-            processorNode.connect(ctx.destination); // required for onaudioprocess to fire
-
-            processorNode.onaudioprocess = (e) => {
-                // Zero output to prevent feedback
-                const output = e.outputBuffer.getChannelData(0);
-                for (let i = 0; i < output.length; i++) output[i] = 0;
-
-                if (!isListening || ggInstanceRx === null) return;
-
-                // Feed audio samples to the DEDICATED RX instance
-                const input = new Float32Array(e.inputBuffer.getChannelData(0));
-                decodeCallCount++;
-
-                try {
-                    const result = gg.decode(ggInstanceRx, input);
-
-                    if (result && result.length > 0) {
-                        const decoded = new Uint8Array(result);
-                        let textPreview = '';
-                        try {
-                            textPreview = new TextDecoder('utf-8').decode(decoded).substring(0, 60);
-                        } catch(e) {
-                            textPreview = `[${decoded.length} bytes binary]`;
-                        }
-
-                        console.log('🎉 PAQUET REÇU!', {
-                            length: decoded.length,
-                            asText: textPreview,
-                            decodeCallCount
-                        });
-                        log(`🎉 Signal reçu! (${decoded.length} oct, appel #${decodeCallCount})`, 'success');
-
-                        // Visual feedback
-                        dom.receiverCanvas.style.borderColor = '#ffff00';
-                        dom.receiverCanvas.style.boxShadow = '0 0 30px rgba(255,255,0,0.5)';
-
-                        onMessageDecoded(decoded);
-                    }
-                } catch (err) {
-                    // Only log decode errors periodically to avoid spam
-                    if (decodeCallCount % 1000 === 0) {
-                        const msg = err && err.message ? err.message : String(err);
-                        console.log(`[RX] decode call #${decodeCallCount}, status: ${msg || 'no signal'}`);
-                    }
-                }
-            };
-
-            // Start live FFT visualizer + volume meter animation loop
+            const floatData = new Float32Array(analyserNode.frequencyBinCount);
+            const byteData = new Uint8Array(analyserNode.frequencyBinCount);
+            const binSize = ctx.sampleRate / CONFIG.FFT_SIZE;
             const fftCtx = dom.fftCanvas.getContext('2d');
-            const freqBuffer = new Uint8Array(analyserNode.frequencyBinCount);
 
-            function updateVisualizers() {
+            function analyzeFrame() {
                 if (!isListening) return;
 
-                // --- FFT Spectrum bars ---
-                analyserNode.getByteFrequencyData(freqBuffer);
+                analyserNode.getFloatFrequencyData(floatData);
+                analyserNode.getByteFrequencyData(byteData);
+
+                // 1. Recherche du pic dominant dans la zone d'interet (900Hz à 4500Hz)
+                const startBin = Math.max(0, Math.floor(900 / binSize));
+                const endBin = Math.min(floatData.length - 1, Math.ceil(4600 / binSize));
+                
+                let maxDb = -Infinity;
+                let maxIdx = -1;
+                
+                for(let i = startBin; i <= endBin; i++) {
+                    if (floatData[i] > maxDb) {
+                        maxDb = floatData[i];
+                        maxIdx = i;
+                    }
+                }
+
+                // Interpolation parabolique pour plus de précision de fréquence
+                let peakFreq = maxIdx * binSize;
+                if (maxIdx > 0 && maxIdx < floatData.length - 1) {
+                    const alpha = floatData[maxIdx - 1];
+                    const beta = floatData[maxIdx];
+                    const gamma = floatData[maxIdx + 1];
+                    const p = 0.5 * (alpha - gamma) / (alpha - 2 * beta + gamma);
+                    peakFreq = (maxIdx + p) * binSize;
+                }
+
+                // 2. Logique Machine d'Etat (Tone Registration)
+                if (maxDb > baselineThreshold) {
+                    const fId = classifyFrequency(peakFreq);
+                    if (fId !== null) {
+                        silenceFrames = 0;
+                        if (fId === currentTone) {
+                            toneFrames++;
+                            // On demande 2 frames consistants pour valider un ton (~30ms) -> Anti-bruit
+                            if (toneFrames === 2 && !toneTriggered) {
+                                processTone(fId, maxDb);
+                                toneTriggered = true;
+                            }
+                            if (toneTriggered && rxMode === 'SYNC_MEASURE') {
+                                syncMaxDb = Math.max(syncMaxDb, maxDb);
+                            }
+                        } else {
+                            if (currentTone === 'SYNC' && rxMode === 'SYNC_MEASURE') {
+                                finalizeSyncMeasure();
+                            }
+                            currentTone = fId;
+                            toneFrames = 1;
+                            toneTriggered = false;
+                        }
+                    } else {
+                        registerSilenceCheck();
+                    }
+                } else {
+                    registerSilenceCheck();
+                }
+
+                function registerSilenceCheck() {
+                    silenceFrames++;
+                    // Si on a plus de 2 frames sans ton valide, on reset -> fin de la note
+                    if (silenceFrames >= 2) {
+                        if (currentTone === 'SYNC' && rxMode === 'SYNC_MEASURE') {
+                            finalizeSyncMeasure();
+                        }
+                        currentTone = null;
+                        toneTriggered = false;
+                        toneFrames = 0;
+                    }
+                }
+
+                // 3. UI Visualizer (FFT & Volume Meter)
                 const cw = dom.fftCanvas.width;
                 const ch = dom.fftCanvas.height;
                 fftCtx.fillStyle = '#000';
@@ -1234,73 +1231,43 @@
 
                 const barCount = 80;
                 const barW = cw / barCount;
-                const step = Math.floor(freqBuffer.length / barCount);
+                const step = Math.floor(byteData.length / barCount);
+                
+                let volSum = 0;
                 for (let i = 0; i < barCount; i++) {
-                    const val = freqBuffer[i * step];
+                    const val = byteData[i * step];
+                    volSum += val;
                     const barH = (val / 255) * ch;
                     const intensity = val / 255;
-                    const g = Math.round(100 + 155 * intensity);
-                    fftCtx.fillStyle = `rgb(0, ${g}, ${Math.round(40 * intensity)})`;
+                    fftCtx.fillStyle = `rgb(0, ${Math.round(100 + 155 * intensity)}, ${Math.round(40 * intensity)})`;
                     fftCtx.fillRect(i * barW, ch - barH, barW - 1, barH);
                 }
 
-                // --- Volume meter ---
-                let sum = 0;
-                for (let i = 0; i < freqBuffer.length; i++) sum += freqBuffer[i];
-                const avg = sum / freqBuffer.length;
-                const pct = Math.min(100, Math.round((avg / 100) * 100));
-                dom.volumeFill.style.width = pct + '%';
-                if (pct > 50) {
+                // Meter update (basé sur le volume max du spectre, non la moyenne)
+                // Normalize maxDb to 0-100% roughly between -100dB and -20dB
+                const dbPct = Math.max(0, Math.min(100, (maxDb + 100) * (100 / 80)));
+                dom.volumeFill.style.width = dbPct + '%';
+                
+                if (maxDb > baselineThreshold + 5) {
                     dom.volumeFill.style.boxShadow = '0 0 12px var(--green-glow-strong)';
                 } else {
-                    dom.volumeFill.style.boxShadow = '0 0 6px var(--green-glow)';
+                    dom.volumeFill.style.boxShadow = '0 0 4px var(--green-glow)';
                 }
 
-                volumeAnimFrame = requestAnimationFrame(updateVisualizers);
+                animFrame = requestAnimationFrame(analyzeFrame);
             }
-            updateVisualizers();
 
-            log('🎤 Écoute active — micro connecté', 'important');
-            log(`⚡ Buffer: ${CONFIG.PROCESSOR_BUFFER} samples (~${(CONFIG.PROCESSOR_BUFFER/rxSampleRate*1000).toFixed(1)}ms)`);
-            log(`🎚️ Gain: ${CONFIG.MIC_GAIN}x | Protocole attendu: ${CONFIG.PROTOCOL_ID}`);
+            analyzeFrame();
+            log('Micro connecté. FFT loop démarrée.', 'important');
             setStatus('Écoute en cours...');
         }
 
         function stopListening() {
             isListening = false;
-            console.log(`[RX] Stopping. Total decode calls: ${decodeCallCount}`);
-
-            // Stop visualizer animation
-            if (volumeAnimFrame) {
-                cancelAnimationFrame(volumeAnimFrame);
-                volumeAnimFrame = null;
-            }
-            if (analyserNode) {
-                try { analyserNode.disconnect(); } catch(e) {}
-                analyserNode = null;
-            }
-            if (gainNode) {
-                try { gainNode.disconnect(); } catch(e) {}
-                gainNode = null;
-            }
-            if (sourceNode) {
-                try { sourceNode.disconnect(); } catch(e) {}
-                sourceNode = null;
-            }
-            if (processorNode) {
-                processorNode.disconnect();
-                processorNode.onaudioprocess = null;
-                processorNode = null;
-            }
-            if (mediaStream) {
-                mediaStream.getTracks().forEach(t => t.stop());
-                mediaStream = null;
-            }
-            // Free dedicated RX instance
-            if (ggInstanceRx !== null && gg) {
-                try { gg.free(ggInstanceRx); } catch(e) {}
-                ggInstanceRx = null;
-            }
+            
+            if (animFrame) cancelAnimationFrame(animFrame);
+            if (analyserNode) { try { analyserNode.disconnect(); } catch(e){} analyserNode = null; }
+            if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
 
             dom.btnListen.textContent = '🎤 ÉCOUTER';
             dom.btnListen.classList.remove('stop');
@@ -1308,185 +1275,21 @@
             dom.receiverCanvas.classList.remove('active-glow');
             dom.receiverCanvas.style.borderColor = '';
             dom.receiverCanvas.style.boxShadow = '';
+            
             dom.volumeMeter.classList.add('hidden');
             dom.volumeLabel.classList.add('hidden');
-            dom.volumeFill.style.width = '0%';
             dom.fftCanvas.classList.add('hidden');
             dom.fftLabel.classList.add('hidden');
 
-            log(`Écoute arrêtée. (${decodeCallCount} appels decode)`, 'important');
+            log('Écoute arrêtée.', 'important');
             setStatus('Écoute arrêtée');
         }
 
-        function onMessageDecoded(data) {
-            let text;
-            try {
-                text = new TextDecoder('utf-8').decode(data);
-            } catch(e) {
-                log(`Erreur décodage texte: ${e.message}`, 'error');
-                return;
-            }
-            console.log('[RX] Message decoded:', text.substring(0, 80), '(len=' + data.length + ')');
-
-            // ── HDR message ──
-            if (text.startsWith('HDR:')) {
-                const parts = text.split(':');
-                if (parts.length < 5) {
-                    log('Header invalide (attendu HDR:W:H:C:N): ' + text, 'error');
-                    return;
-                }
-
-                resetRxState();
-                rxState.width = parseInt(parts[1]);
-                rxState.height = parseInt(parts[2]);
-                rxState.numColors = parseInt(parts[3]);
-                rxState.totalPackets = parseInt(parts[4]);
-                rxState.started = true;
-
-                if (isNaN(rxState.width) || isNaN(rxState.height) || rxState.width <= 0 || rxState.height <= 0) {
-                    log(`Header contient des dimensions invalides: ${text}`, 'error');
-                    rxState.started = false;
-                    return;
-                }
-
-                // Setup canvas
-                dom.receiverCanvas.width = rxState.width;
-                dom.receiverCanvas.height = rxState.height;
-                dom.receiverCanvas.style.borderColor = '#00ff41';
-                dom.receiverCanvas.style.boxShadow = '0 0 30px rgba(0,255,65,0.6)';
-                const ctx = dom.receiverCanvas.getContext('2d');
-                ctx.fillStyle = '#000';
-                ctx.fillRect(0, 0, rxState.width, rxState.height);
-
-                dom.rxProgressWrap.style.display = 'block';
-                dom.rxProgressFill.style.width = '0%';
-
-                dom.receiverInfo.textContent =
-                    `Image: ${rxState.width}×${rxState.height} | ${rxState.numColors} couleurs | ${rxState.totalPackets} paquets`;
-
-                log(`📥 HEADER reçu: ${rxState.width}×${rxState.height}, ${rxState.numColors} coul, ${rxState.totalPackets} paq`, 'success');
-                return;
-            }
-
-            // ── END message ──
-            if (text === 'END') {
-                if (rxState) rxState.started = false;
-                dom.receiverInfo.textContent += ' ✅ TERMINÉ';
-                dom.receiverInfo.className = 'info-text success';
-                dom.rxProgressFill.style.width = '100%';
-                dom.rxProgressText.textContent = 'Réception complète ✅';
-                dom.receiverCanvas.classList.remove('active-glow');
-                dom.receiverCanvas.style.borderColor = '#00ff41';
-                dom.receiverCanvas.style.boxShadow = '0 0 30px rgba(0,255,65,0.4)';
-                log('═══ RÉCEPTION TERMINÉE ═══', 'success');
-                setStatus('Image reçue ✅');
-                return;
-            }
-
-            // ── DATA message ──
-            if (!rxState || !rxState.started) {
-                log(`Données reçues mais pas de header actif (${data.length} oct). Ignoré.`, 'error');
-                return;
-            }
-
-            try {
-                const chunk = fromBase64(text);
-                rxState.buffer.push(...chunk);
-                rxState.receivedPackets++;
-
-                const pct = Math.min(100,
-                    Math.round(rxState.receivedPackets / rxState.totalPackets * 100));
-                dom.rxProgressFill.style.width = pct + '%';
-                dom.rxProgressText.textContent =
-                    `${pct}% — Paquet ${rxState.receivedPackets}/${rxState.totalPackets}`;
-
-                log(`📦 Paquet ${rxState.receivedPackets}/${rxState.totalPackets} (${chunk.length} oct, total: ${rxState.buffer.length})`);
-
-                // Draw pixels progressively — immediately on each chunk
-                drawProgressivePixels();
-
-            } catch (err) {
-                const errMsg = err && err.message ? err.message : String(err);
-                log(`Erreur décodage base64: ${errMsg}`, 'error');
-                console.error('[RX] Base64 decode error:', err, 'Raw text:', text.substring(0, 40));
-            }
-        }
-
-        function drawProgressivePixels() {
-            const { width, height, numColors } = rxState;
-            const data = new Uint8Array(rxState.buffer);
-            const paletteSize = numColors * 3;
-
-            if (data.length < paletteSize) return;
-
-            // Extract palette once
-            if (!rxState.palette) {
-                rxState.palette = [];
-                for (let i = 0; i < numColors; i++) {
-                    rxState.palette.push([
-                        data[i * 3], data[i * 3 + 1], data[i * 3 + 2]
-                    ]);
-                }
-                log('🎨 Palette extraite (' + numColors + ' couleurs)');
-            }
-
-            const pixelDataStart = paletteSize;
-            const availableBytes = data.length - pixelDataStart;
-            const totalPixels = width * height;
-            const availablePixels = Math.min(availableBytes * 2, totalPixels);
-
-            const ctx = dom.receiverCanvas.getContext('2d');
-            const imgData = ctx.createImageData(width, height);
-
-            // Black background
-            for (let i = 0; i < imgData.data.length; i += 4) {
-                imgData.data[i + 3] = 255;
-            }
-
-            // Draw available pixels
-            for (let i = 0; i < availablePixels; i++) {
-                const byteIdx = pixelDataStart + (i >> 1);
-                if (byteIdx >= data.length) break;
-
-                const nibble = (i & 1) === 0
-                    ? (data[byteIdx] >> 4) & 0x0F
-                    : data[byteIdx] & 0x0F;
-
-                const color = rxState.palette[nibble] || [0, 0, 0];
-                imgData.data[i * 4] = color[0];
-                imgData.data[i * 4 + 1] = color[1];
-                imgData.data[i * 4 + 2] = color[2];
-                imgData.data[i * 4 + 3] = 255;
-            }
-
-            ctx.putImageData(imgData, 0, 0);
-
-            // Draw scan line at the edge of rendered data
-            if (availablePixels < totalPixels) {
-                const scanY = Math.floor(availablePixels / width);
-                ctx.fillStyle = 'rgba(0, 255, 65, 0.45)';
-                ctx.fillRect(0, scanY, width, 1);
-                ctx.fillStyle = 'rgba(0, 255, 65, 0.15)';
-                ctx.fillRect(0, scanY + 1, width, 2);
-            }
-        }
-
-        // ─── UTILITIES ───────────────────────────────────────
-        function sleep(ms) {
-            return new Promise(resolve => setTimeout(resolve, ms));
-        }
-
-        // ─── STARTUP ─────────────────────────────────────────
-        log('AudioTelekinesis v2.0 — Data over Sound (refonte complète)', 'important');
-        log('Chargement de GGWave...');
-        const ok = await initGGWave();
-        if (!ok) {
-            dom.btnSender.disabled = true;
-            dom.btnReceiver.disabled = true;
-            log('Application désactivée suite à l\'erreur d\'init.', 'error');
-        } else {
-            log(`Config: CHUNK_SIZE=${CONFIG.CHUNK_SIZE}, PROTOCOL=${CONFIG.PROTOCOL_ID}, VOLUME=${CONFIG.VOLUME}, GAIN=${CONFIG.MIC_GAIN}`, 'important');
-        }
+        // ─── INIT ─────────────────────────────────────────
+        log('Acoustic Protocol v3.0 initialisé.', 'important');
+        log(`Paramètres: FFT=${CONFIG.FFT_SIZE}, Bip(ON=${CONFIG.BEEP_ON_MS}ms/OFF=${CONFIG.BEEP_OFF_MS}ms)`);
+        setStatus('Prêt — Choisissez un mode');
+        dom.statusDot.style.background = '#00ff41';
 
     })();
     </script>
