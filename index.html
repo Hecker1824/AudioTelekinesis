@@ -154,16 +154,17 @@
 
             FREQ_BIT_0: 1200,       // Légèrement décalés de la voix grave
             FREQ_BIT_1: 1800,
-            BIT_BEEP_MS: 200,       // Ralentissement un peu pour certitude absolue
-            BIT_GAP_MS: 150,         
+            FREQ_BIT_SEP: 2400,     // Séparateur explicite absolu
+            BIT_BEEP_MS: 150,       
+            BIT_GAP_MS: 100,         
             
             BEEP_ON_MS: 100,        
             SYNC_BEEP_MS: 100,      
             
-            // Fréquences Couleurs Pièce (Décalées un peu vers le haut)
-            RANGE_R:   [2500, 3500],
-            RANGE_G:   [4000, 5000],
-            RANGE_B:   [5500, 6500],
+            // Fréquences Couleurs Pièce (Décalées un peu vers le haut libérant 2400)
+            RANGE_R:   [3000, 4000],
+            RANGE_G:   [4500, 5500],
+            RANGE_B:   [6000, 7000],
 
             FFT_SIZE: 1024          
         };
@@ -283,9 +284,15 @@
                 play(CONFIG.WAKEUP_FREQ, CONFIG.WAKEUP_BEEP_MS); gap(CONFIG.WAKEUP_GAP_MS);
             }
 
-            // 2. EN TÊTE BINAIRE FIABLE (Width puis Height)
-            for (let b of numTo8Bits(w)) { play(b === 0 ? CONFIG.FREQ_BIT_0 : CONFIG.FREQ_BIT_1, CONFIG.BIT_BEEP_MS); gap(CONFIG.BIT_GAP_MS); }
-            for (let b of numTo8Bits(h)) { play(b === 0 ? CONFIG.FREQ_BIT_0 : CONFIG.FREQ_BIT_1, CONFIG.BIT_BEEP_MS); gap(CONFIG.BIT_GAP_MS); }
+            // 2. EN TÊTE BINAIRE FIABLE (Continue via Jump de séparation)
+            for (let b of numTo8Bits(w)) { 
+                play(b === 0 ? CONFIG.FREQ_BIT_0 : CONFIG.FREQ_BIT_1, CONFIG.BIT_BEEP_MS); 
+                play(CONFIG.FREQ_BIT_SEP, CONFIG.BIT_GAP_MS); 
+            }
+            for (let b of numTo8Bits(h)) { 
+                play(b === 0 ? CONFIG.FREQ_BIT_0 : CONFIG.FREQ_BIT_1, CONFIG.BIT_BEEP_MS); 
+                play(CONFIG.FREQ_BIT_SEP, CONFIG.BIT_GAP_MS); 
+            }
 
             // 3. SECONDES DE SILENCE (Prépare le récepteur à l'image incertaine)
             gap(1000);
@@ -366,25 +373,29 @@
                 } else if (duration > 250) { wakeupCount = 0; }
             } 
             else if (rxPhase === 'READ_WIDTH') {
-                if (freq >= 900 && freq <= 1500 && duration > 80) { currentBits.push(0); dom.debugColorBox.style.background = '#555'; log('w-0'); }
-                else if (freq >= 1501 && freq <= 2100 && duration > 80) { currentBits.push(1); dom.debugColorBox.style.background = '#aaa'; log('w-1'); }
+                if (freq >= 900 && freq <= 1500 && duration > 50) { currentBits.push(0); dom.debugColorBox.style.background = '#555'; log('w-0'); }
+                else if (freq >= 1501 && freq <= 2100 && duration > 50) { currentBits.push(1); dom.debugColorBox.style.background = '#aaa'; log('w-1'); }
+                else if (freq >= 2101 && freq <= 2700) { dom.debugColorBox.style.background = '#222'; } // Separator (ignore value)
+                
                 dom.liveDataBits.textContent = `Largeur : ${currentBits.join('')}`;
                 
                 if (currentBits.length === 8) {
                     imageW = parseInt(currentBits.join(''), 2);
-                    if (imageW <= 0 || imageW > CONFIG.MAX_WIDTH) { log('Format W invalide', 'error'); rxPhase = 'IDLE'; return; }
+                    if (imageW <= 0 || imageW > CONFIG.MAX_WIDTH) { log(`Format W invalide: ${imageW}`, 'error'); rxPhase = 'IDLE'; return; }
                     rxPhase = 'READ_HEIGHT'; currentBits = [];
                     log(`Largeur confirmée: ${imageW}px`, 'success');
                 }
             } 
             else if (rxPhase === 'READ_HEIGHT') {
-                if (freq >= 900 && freq <= 1500 && duration > 80) { currentBits.push(0); dom.debugColorBox.style.background = '#555'; log('h-0'); }
-                else if (freq >= 1501 && freq <= 2100 && duration > 80) { currentBits.push(1); dom.debugColorBox.style.background = '#aaa'; log('h-1'); }
+                if (freq >= 900 && freq <= 1500 && duration > 50) { currentBits.push(0); dom.debugColorBox.style.background = '#555'; log('h-0'); }
+                else if (freq >= 1501 && freq <= 2100 && duration > 50) { currentBits.push(1); dom.debugColorBox.style.background = '#aaa'; log('h-1'); }
+                else if (freq >= 2101 && freq <= 2700) { dom.debugColorBox.style.background = '#222'; } // Separator
+                
                 dom.liveDataBits.textContent = `Hauteur : ${currentBits.join('')}`;
                 
                 if (currentBits.length === 8) {
                     imageH = parseInt(currentBits.join(''), 2);
-                    if (imageH <= 0 || imageH > CONFIG.MAX_WIDTH) { log('Format H invalide', 'error'); rxPhase = 'IDLE'; return; }
+                    if (imageH <= 0 || imageH > CONFIG.MAX_WIDTH) { log(`Format H invalide: ${imageH}`, 'error'); rxPhase = 'IDLE'; return; }
                     rxPhase = 'READ_PIXELS';
                     log(`Hauteur confirmée: ${imageH}px`, 'success');
                     initReceiverCanvas(imageW, imageH);
@@ -394,17 +405,17 @@
                 }
             } 
             else if (rxPhase === 'READ_PIXELS') {
-                if (freq >= CONFIG.RANGE_R[0] - 250 && freq <= CONFIG.RANGE_R[1] + 250) {
+                if (freq >= CONFIG.RANGE_R[0] - 150 && freq <= CONFIG.RANGE_R[1] + 150) {
                     if (valFrames.r !== null) commitPixel();
                     valFrames.r = freqToVal(freq, CONFIG.RANGE_R[0], CONFIG.RANGE_R[1]);
                     pixelHasData = true; dom.debugColorBox.style.background = `rgb(${valFrames.r},0,0)`;
                 } 
-                else if (freq >= CONFIG.RANGE_G[0] - 250 && freq <= CONFIG.RANGE_G[1] + 250) {
+                else if (freq >= CONFIG.RANGE_G[0] - 150 && freq <= CONFIG.RANGE_G[1] + 150) {
                     if (valFrames.g !== null) commitPixel();
                     valFrames.g = freqToVal(freq, CONFIG.RANGE_G[0], CONFIG.RANGE_G[1]);
                     pixelHasData = true; dom.debugColorBox.style.background = `rgb(0,${valFrames.g},0)`;
                 } 
-                else if (freq >= CONFIG.RANGE_B[0] - 250 && freq <= CONFIG.RANGE_B[1] + 250) {
+                else if (freq >= CONFIG.RANGE_B[0] - 150 && freq <= CONFIG.RANGE_B[1] + 150) {
                     if (valFrames.b !== null) commitPixel();
                     valFrames.b = freqToVal(freq, CONFIG.RANGE_B[0], CONFIG.RANGE_B[1]);
                     pixelHasData = true; dom.debugColorBox.style.background = `rgb(0,0,${valFrames.b})`;
