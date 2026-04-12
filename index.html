@@ -143,30 +143,29 @@
     (function AudioTelekinesisCustom() {
         'use strict';
 
-        // ─── CONFIGURATION STRICTE & SÉPARATIONS V8 ─────────────────────────
+        // ─── CONFIGURATION STRICTE & SÉPARATIONS V9 ─────────────────────────
         const CONFIG = {
             MAX_WIDTH: 80,          
             
-            // FSK Binary Header Settings (Taille en bits)
-            FREQ_BIT_0: 800,        // Bit 0 = Grave
-            FREQ_BIT_1: 1200,       // Bit 1 = Aigu
+            WAKEUP_FREQ: 7000,
+            WAKEUP_BEEPS: 4,
+            WAKEUP_BEEP_MS: 300,
+            WAKEUP_GAP_MS: 200,
+
+            FREQ_BIT_0: 1000,
+            FREQ_BIT_1: 1500,
             BIT_BEEP_MS: 150,       
-            BIT_GAP_MS: 50,         
-            PASS_GAP_MS: 500,       // Séparation majeure entre les passes
+            BIT_GAP_MS: 100,         
             
-            WAKEUP_BEEP_MS: 3000,   // "Sirène" d'éveil de 3 sec
-            START_BEEP_MS: 400,     
+            START_BEEP_MS: 600,     
             
-            BEEP_ON_MS: 150,        // Pixel 
-            GAP_MS: 50,             
-            SYNC_BEEP_MS: 150,      // Pixel Sync
-            SYNC_GAP_MS: 50,        
+            BEEP_ON_MS: 100,        
+            SYNC_BEEP_MS: 100,      
             
             // Fréquences Couleurs Pièce ("Plages hautes")
             RANGE_R:   [2000, 3000],
             RANGE_G:   [3500, 4500],
             RANGE_B:   [5000, 6000],
-            FREQ_SYNC: 6500,         // Validation Inter-Pixel & Wakeup (La crête)
 
             FFT_SIZE: 1024          
         };
@@ -200,12 +199,24 @@
             if (audioCtx.state === 'suspended') audioCtx.resume();
         }
 
+        let rxPhase = 'IDLE'; 
+        let currentX = 0, currentY = 0, imageW = 0, imageH = 0;
+        let currentBits = [];
+        let valFrames = {r:null, g:null, b:null};
+        let pixelHasData = false;
+        let ambientSamples = [], threshold = -60;
+        let framesInSilence = 0;
+        let activeTone = null;
+        let wakeupCount = 0;
+
         function resetAll() {
             if (isTransmitting && currentAudioSrc) { currentAudioSrc.stop(); currentAudioSrc = null; }
             isTransmitting = false; dom.btnTransmit.disabled = !imagePayload;
             dom.progressFill.style.width = '0%'; dom.progressText.textContent = '';
             rxPhase = 'IDLE'; currentX = 0; currentY = 0; imageW = 0; imageH = 0;
-            passes = []; currentBits = []; dom.liveDataBits.textContent = '';
+            currentBits = []; dom.liveDataBits.textContent = '';
+            wakeupCount = 0; activeTone = null;
+            valFrames = {r:null, g:null, b:null}; pixelHasData = false;
             initReceiverCanvas(80, 80);
             dom.rxProgressFill.style.width = '0%'; dom.rxProgressText.textContent = `Pixels : 0 / ?`;
             dom.liveFreq.textContent = 'Veille'; dom.debugColorBox.style.background = '#000';
@@ -219,7 +230,7 @@
 
         function processImage(img) {
             let w = img.width; let h = img.height;
-            if (w > CONFIG.MAX_WIDTH) { w = CONFIG.MAX_WIDTH; h = Math.round(img.height * (CONFIG.MAX_WIDTH / img.width)); } // < 80x strict
+            if (w > CONFIG.MAX_WIDTH) { w = CONFIG.MAX_WIDTH; h = Math.round(img.height * (CONFIG.MAX_WIDTH / img.width)); }
             
             const offCtx = document.createElement('canvas').getContext('2d');
             offCtx.canvas.width = w; offCtx.canvas.height = h; offCtx.drawImage(img, 0, 0, w, h);
@@ -230,8 +241,9 @@
             dom.previewWrapper.style.display = 'block';
             imagePayload = { w, h, data: rawData.data };
             
-            dom.senderInfo.textContent = `${w}×${h} | Modèle Prêt (V8 Binary Handshake)`;
+            dom.senderInfo.textContent = `${w}×${h} | Modèle Prêt (V9 Sequential Stream)`;
             dom.btnTransmit.disabled = false;
+            dom.btnTransmit.textContent = '🔊 DÉMARRER TRANSMISSION V9';
         }
 
         dom.btnSender.addEventListener('click', () => { initAudioCtxSync(); dom.senderPanel.classList.remove('hidden'); dom.receiverPanel.classList.add('hidden'); dom.btnSender.classList.add('active'); dom.btnReceiver.classList.remove('active'); stopListening(); });
@@ -246,11 +258,13 @@
             if (!imagePayload || isTransmitting) return;
             initAudioCtxSync(); isTransmitting = true; dom.btnTransmit.disabled = true; dom.progressWrapper.style.display = 'block';
             
-            log('Séquence V8 FSK Binary démarrée...', 'important');
+            log('Séquence V9 Finale démarrée...', 'important');
             const { w, h, data } = imagePayload; const sr = audioCtx.sampleRate;
             
-            const msPP = (CONFIG.BEEP_ON_MS * 4) + (CONFIG.GAP_MS * 4);
-            const hdMs = CONFIG.WAKEUP_BEEP_MS + 500 + 3 * (16*(CONFIG.BIT_BEEP_MS+CONFIG.BIT_GAP_MS) + CONFIG.PASS_GAP_MS) + 2000 + CONFIG.START_BEEP_MS + 200;
+            const msPP = (CONFIG.BEEP_ON_MS * 3) + CONFIG.SYNC_BEEP_MS;
+            const hdMs = (CONFIG.WAKEUP_BEEPS * (CONFIG.WAKEUP_BEEP_MS + CONFIG.WAKEUP_GAP_MS)) 
+                         + (16 * (CONFIG.BIT_BEEP_MS + CONFIG.BIT_GAP_MS))
+                         + 1000 + CONFIG.START_BEEP_MS + 100;
             const totMs = hdMs + ((data.length / 4) * msPP);
             
             const buffer = audioCtx.createBuffer(1, Math.ceil((totMs / 1000) * sr), sr);
@@ -266,35 +280,27 @@
             }
             function gap(lenMs) { off += Math.floor((lenMs / 1000) * sr); }
 
-            // 1. CHIRP D'ÉVEIL (Sirène Montante 2000Hz -> 6500Hz)
-            const sCount = Math.floor((CONFIG.WAKEUP_BEEP_MS / 1000) * sr);
-            for(let i=0; i<sCount; i++) {
-                let t = i / sr;
-                let c = (6500 - 2000) / (CONFIG.WAKEUP_BEEP_MS / 1000);
-                let instFreq = 2000 + (c * t) / 2;
-                channel[off+i] = 0.8 * Math.sin(2 * Math.PI * instFreq * t);
+            // 1. WAKEUP SEQUENCE (Bips clairs et isolés)
+            for(let i=0; i<CONFIG.WAKEUP_BEEPS; i++) {
+                play(CONFIG.WAKEUP_FREQ, CONFIG.WAKEUP_BEEP_MS); gap(CONFIG.WAKEUP_GAP_MS);
             }
-            off += sCount;
-            gap(500);
 
-            // 2. EN TÊTE BINAIRE TRIPLE VOTE 
-            for(let p=0; p<3; p++) {
-                for (let b of numTo8Bits(w)) { play(b === 0 ? CONFIG.FREQ_BIT_0 : CONFIG.FREQ_BIT_1, CONFIG.BIT_BEEP_MS); gap(CONFIG.BIT_GAP_MS); }
-                for (let b of numTo8Bits(h)) { play(b === 0 ? CONFIG.FREQ_BIT_0 : CONFIG.FREQ_BIT_1, CONFIG.BIT_BEEP_MS); gap(CONFIG.BIT_GAP_MS); }
-                gap(CONFIG.PASS_GAP_MS); // Grand gap séparateur !
-            }
+            // 2. EN TÊTE BINAIRE FIABLE (Width puis Height)
+            for (let b of numTo8Bits(w)) { play(b === 0 ? CONFIG.FREQ_BIT_0 : CONFIG.FREQ_BIT_1, CONFIG.BIT_BEEP_MS); gap(CONFIG.BIT_GAP_MS); }
+            for (let b of numTo8Bits(h)) { play(b === 0 ? CONFIG.FREQ_BIT_0 : CONFIG.FREQ_BIT_1, CONFIG.BIT_BEEP_MS); gap(CONFIG.BIT_GAP_MS); }
 
             // 3. SECONDES DE SILENCE
-            gap(2000);
+            gap(1000);
 
-            // 4. PIXELS
-            play(CONFIG.FREQ_SYNC, CONFIG.START_BEEP_MS); gap(200); 
+            // 4. PIXELS START BEEP
+            play(CONFIG.WAKEUP_FREQ, CONFIG.START_BEEP_MS); gap(100); 
 
+            // 5. PIXELS (Accès direct successif, séparation par saut de fréquence !)
             for(let i=0; i<data.length; i+=4) {
-                play(valToFreq(data[i], CONFIG.RANGE_R[0], CONFIG.RANGE_R[1]), CONFIG.BEEP_ON_MS); gap(CONFIG.GAP_MS); 
-                play(valToFreq(data[i+1], CONFIG.RANGE_G[0], CONFIG.RANGE_G[1]), CONFIG.BEEP_ON_MS); gap(CONFIG.GAP_MS); 
-                play(valToFreq(data[i+2], CONFIG.RANGE_B[0], CONFIG.RANGE_B[1]), CONFIG.BEEP_ON_MS); gap(CONFIG.GAP_MS);
-                play(CONFIG.FREQ_SYNC, CONFIG.SYNC_BEEP_MS); gap(CONFIG.SYNC_GAP_MS); 
+                play(valToFreq(data[i], CONFIG.RANGE_R[0], CONFIG.RANGE_R[1]), CONFIG.BEEP_ON_MS); 
+                play(valToFreq(data[i+1], CONFIG.RANGE_G[0], CONFIG.RANGE_G[1]), CONFIG.BEEP_ON_MS); 
+                play(valToFreq(data[i+2], CONFIG.RANGE_B[0], CONFIG.RANGE_B[1]), CONFIG.BEEP_ON_MS);
+                play(CONFIG.WAKEUP_FREQ, CONFIG.SYNC_BEEP_MS); 
             }
 
             currentAudioSrc = audioCtx.createBufferSource(); currentAudioSrc.buffer = buffer; currentAudioSrc.connect(audioCtx.destination);
@@ -304,29 +310,12 @@
             const iv = setInterval(() => {
                 const el = audioCtx.currentTime - st;
                 dom.progressFill.style.width = Math.min(100, (el / (totMs/1000)) * 100) + '%';
-                dom.progressText.textContent = `Transmission FSK...`;
+                dom.progressText.textContent = `Transmission FSK Temps Réel...`;
             }, 100);
             currentAudioSrc.onended = () => { clearInterval(iv); dom.progressFill.style.width='100%'; dom.progressText.textContent='Terminé'; dom.previewCanvas.classList.remove('active-glow'); isTransmitting = false; dom.btnTransmit.disabled = false; log('Emission terminée', 'success'); };
         });
 
         // ─── RECEIVER ───
-        let rxPhase = 'IDLE'; 
-        let currentX = 0, currentY = 0, imageW = 0, imageH = 0;
-        let passes = [], currentBits = [];
-        let valFrames = {};
-        let wasInSilence = true;
-        let ambientSamples = [], threshold = -60, lockedThresholdDb = -80;
-        let framesInSilence = 0;
-        let loudFrames = 0; // pour la sirène d'éveil
-
-        let fftHistory = [];
-        function getWeightedStableFreq(rawFreq, db) {
-            if (db < lockedThresholdDb && rxPhase !== 'IDLE') { fftHistory = []; return rawFreq; } 
-            let lastF = fftHistory[fftHistory.length - 1];
-            if (lastF && Math.abs(rawFreq - lastF) > 400) fftHistory = []; 
-            fftHistory.push(rawFreq); if (fftHistory.length > 5) fftHistory.shift();
-            return fftHistory.reduce((a,b,i)=>a+b*(i+1),0) / fftHistory.reduce((a,b,i)=>a+(i+1),0);
-        }
 
         function initReceiverCanvas(w, h) {
             const ctx = dom.receiverCanvas.getContext('2d');
@@ -335,31 +324,107 @@
             if(w === 80) { ctx.fillStyle = '#111'; ctx.font = '8px monospace'; ctx.fillText('ATTENTE', 20, 40); }
         }
 
-        function processBinaryMajority(passesArray) {
-            let wc = {}; let hc = {};
-            passesArray.forEach(p => { if (p.w > 0) wc[p.w] = (wc[p.w] || 0) + 1; if (p.h > 0) hc[p.h] = (hc[p.h] || 0) + 1; });
+        function commitPixel() {
+            if (rxPhase !== 'READ_PIXELS') return;
+            const ctx = dom.receiverCanvas.getContext('2d');
+            let r = valFrames.r !== null ? valFrames.r : 0;
+            let g = valFrames.g !== null ? valFrames.g : 0;
+            let b = valFrames.b !== null ? valFrames.b : 0;
             
-            let extW = Object.keys(wc).filter(k => wc[k] >= 2);
-            let extH = Object.keys(hc).filter(k => hc[k] >= 2);
+            ctx.fillStyle = `rgb(${r},${g},${b})`;
+            ctx.fillRect(currentX, currentY, 1, 1);
             
-            if (extW.length === 0 || extH.length === 0) {
-                dom.liveSignalStatus.innerHTML = "ERREUR SYNCHRO : REESSAYER<br>(Aucune majorité de bits trouvée)"; dom.liveSignalStatus.style.color = "#ff0000";
-                rxPhase = 'IDLE'; log('Echec de consensus binaire.', 'error'); return;
+            currentX++;
+            if (currentX >= imageW) {
+                currentX = 0; currentY++;
+                if (currentY < imageH) {
+                    ctx.fillStyle='rgba(0,255,65,0.4)'; ctx.fillRect(0, currentY, imageW, 1);
+                }
             }
             
-            imageW = parseInt(extW[0]); imageH = parseInt(extH[0]);
+            let totalRcv = (currentY * imageW) + currentX;
+            dom.rxProgressFill.style.width = Math.min(100, (totalRcv / (imageW*imageH)) * 100) + '%';
+            dom.rxProgressText.textContent = `Pixels reconstruits : ${totalRcv} / ${imageW*imageH}`;
             
-            if (imageW > 80 || imageW < 1 || imageH > 80 || imageH < 1) {
-                log(`⚠️ REJET: La taille calculée (${imageW}x${imageH}) excède 80px ou est invalide.`, 'error');
-                dom.liveSignalStatus.innerHTML = "ÉCHEC HEADER: Dimensions invalides."; dom.liveSignalStatus.style.color = "#ff0000";
-                rxPhase = 'IDLE'; return;
+            valFrames = {r:null, g:null, b:null};
+            pixelHasData = false;
+
+            if (currentY >= imageH) {
+                rxPhase = 'IDLE';
+                log('Image terminée avec succès.', 'success');
+                dom.liveSignalStatus.innerHTML = `Terminé : ${imageW}x${imageH}.`;
             }
-            
-            log(`Header Binaire Validé : ${imageW}x${imageH}`, 'success');
-            dom.liveSignalStatus.innerHTML = `Taille reçue : ${imageW}x${imageH}.<br>Préparation du canvas... (Silence)`;
-            dom.liveSignalStatus.style.color = "#00ff41"; dom.liveDataBits.textContent = "";
-            
-            initReceiverCanvas(imageW, imageH); rxPhase = 'WAIT_PIXELS_START';
+        }
+
+        function handleToneDetected(freq, duration) {
+            if (rxPhase === 'IDLE') {
+                dom.liveSignalStatus.innerHTML = `Mode: VEILLE. Attente de la suite de bips (7000Hz)...<br>Bips: ${wakeupCount} / ${CONFIG.WAKEUP_BEEPS}`;
+                dom.liveSignalStatus.style.color = "#ffaa00";
+                if (Math.abs(freq - CONFIG.WAKEUP_FREQ) < 400 && duration > 150) {
+                    wakeupCount++;
+                    if (wakeupCount >= CONFIG.WAKEUP_BEEPS) {
+                        rxPhase = 'READ_WIDTH'; currentBits = []; wakeupCount = 0;
+                        dom.liveSignalStatus.innerHTML = `EVEIL RÉUSSI !<br>Écoute format...`;
+                        dom.liveSignalStatus.style.color = "#00ff41";
+                        log('Eveil validé.', 'success');
+                    }
+                } else if (duration > 150) { wakeupCount = 0; }
+            } 
+            else if (rxPhase === 'READ_WIDTH') {
+                if (freq >= 800 && freq <= 1200 && duration > 80) { currentBits.push(0); dom.debugColorBox.style.background = '#555'; log('w-0'); }
+                else if (freq >= 1300 && freq <= 1700 && duration > 80) { currentBits.push(1); dom.debugColorBox.style.background = '#aaa'; log('w-1'); }
+                dom.liveDataBits.textContent = `Largeur : ${currentBits.join('')}`;
+                
+                if (currentBits.length === 8) {
+                    imageW = parseInt(currentBits.join(''), 2);
+                    if (imageW <= 0 || imageW > CONFIG.MAX_WIDTH) { log('Format W invalide', 'error'); rxPhase = 'IDLE'; return; }
+                    rxPhase = 'READ_HEIGHT'; currentBits = [];
+                    log(`Largeur confirmée: ${imageW}px`, 'success');
+                }
+            } 
+            else if (rxPhase === 'READ_HEIGHT') {
+                if (freq >= 800 && freq <= 1200 && duration > 80) { currentBits.push(0); dom.debugColorBox.style.background = '#555'; log('h-0'); }
+                else if (freq >= 1300 && freq <= 1700 && duration > 80) { currentBits.push(1); dom.debugColorBox.style.background = '#aaa'; log('h-1'); }
+                dom.liveDataBits.textContent = `Hauteur : ${currentBits.join('')}`;
+                
+                if (currentBits.length === 8) {
+                    imageH = parseInt(currentBits.join(''), 2);
+                    if (imageH <= 0 || imageH > CONFIG.MAX_WIDTH) { log('Format H invalide', 'error'); rxPhase = 'IDLE'; return; }
+                    rxPhase = 'WAIT_START';
+                    log(`Hauteur confirmée: ${imageH}px`, 'success');
+                    initReceiverCanvas(imageW, imageH);
+                    dom.liveSignalStatus.innerHTML = `Format ${imageW}x${imageH}.<br>Attente départ pixels...`;
+                }
+            } 
+            else if (rxPhase === 'WAIT_START') {
+                if (Math.abs(freq - CONFIG.WAKEUP_FREQ) < 400 && duration > 300) {
+                    rxPhase = 'READ_PIXELS';
+                    log('Tirage de pixels en direct !', 'success');
+                    dom.liveSignalStatus.innerHTML = "RÉCEPTION DES DONNÉES EN DIRECT !";
+                    valFrames = {r:null, g:null, b:null}; pixelHasData = false;
+                    currentX = 0; currentY = 0;
+                }
+            } 
+            else if (rxPhase === 'READ_PIXELS') {
+                if (freq >= CONFIG.RANGE_R[0] - 250 && freq <= CONFIG.RANGE_R[1] + 250) {
+                    if (valFrames.r !== null) commitPixel();
+                    valFrames.r = freqToVal(freq, CONFIG.RANGE_R[0], CONFIG.RANGE_R[1]);
+                    pixelHasData = true; dom.debugColorBox.style.background = `rgb(${valFrames.r},0,0)`;
+                } 
+                else if (freq >= CONFIG.RANGE_G[0] - 250 && freq <= CONFIG.RANGE_G[1] + 250) {
+                    if (valFrames.g !== null) commitPixel();
+                    valFrames.g = freqToVal(freq, CONFIG.RANGE_G[0], CONFIG.RANGE_G[1]);
+                    pixelHasData = true; dom.debugColorBox.style.background = `rgb(0,${valFrames.g},0)`;
+                } 
+                else if (freq >= CONFIG.RANGE_B[0] - 250 && freq <= CONFIG.RANGE_B[1] + 250) {
+                    if (valFrames.b !== null) commitPixel();
+                    valFrames.b = freqToVal(freq, CONFIG.RANGE_B[0], CONFIG.RANGE_B[1]);
+                    pixelHasData = true; dom.debugColorBox.style.background = `rgb(0,0,${valFrames.b})`;
+                }
+                else if (Math.abs(freq - CONFIG.WAKEUP_FREQ) < 400) {
+                    if (pixelHasData) commitPixel();
+                }
+            }
         }
 
         dom.btnListen.addEventListener('click', async () => {
@@ -379,7 +444,7 @@
 
             const fData = new Float32Array(analyserNode.frequencyBinCount);
             const binSz = audioCtx.sampleRate / CONFIG.FFT_SIZE;
-            const sBin = Math.max(0, Math.floor(400 / binSz)), eBin = Math.min(fData.length - 1, Math.ceil(7500 / binSz)); 
+            const sBin = Math.max(0, Math.floor(400 / binSz)), eBin = Math.min(fData.length - 1, Math.ceil(8500 / binSz)); 
 
             function loop() {
                 if (!isListening) return; analyserNode.getFloatFrequencyData(fData);
@@ -392,120 +457,54 @@
                     pkF += (0.5*(a-c)/(a-2*b+c))*binSz;
                 }
                 
-                if (rxPhase === 'IDLE') {
-                    ambientSamples.push(maxDb); if (ambientSamples.length > 50) ambientSamples.shift();
-                    threshold = (ambientSamples.reduce((a,b)=>a+b,0)/ambientSamples.length) + 15;
+                // Calibration auto du seuil durant le silence
+                if (!activeTone && framesInSilence > 10) {
+                    ambientSamples.push(maxDb); 
+                    if (ambientSamples.length > 50) ambientSamples.shift();
+                    const sum = ambientSamples.reduce((a,b)=>a+b,0);
+                    threshold = (sum / ambientSamples.length) + 15;
                     if (threshold < -70) threshold = -70;
-                    dom.liveSignalStatus.textContent = `Ecoute Active. Attend Sirène. (Seuil Actuel: ${threshold.toFixed(1)} dB)`;
-                    
-                    if (maxDb > threshold + 10 && pkF > 2000) {
-                        loudFrames++;
-                        dom.debugColorBox.style.background = '#fff'; dom.liveFreq.textContent = `Éveil... ${pkF.toFixed(0)}Hz`;
-                        if (loudFrames > 90) { // 1.5s the chirp hits 6000+
-                            let avgSiren = ambientSamples[ambientSamples.length-1]; // Use latest strong
-                            lockedThresholdDb = avgSiren - 25; if (lockedThresholdDb < -80) lockedThresholdDb = -80;
-                            rxPhase = 'READ_HEADER'; passes = []; currentBits = []; dom.liveDataBits.textContent = "";
-                            log(`Sirène détectée ! Calibrage Ok (Seuil: ${lockedThresholdDb.toFixed(1)}dB)`);
-                        }
-                    } else { loudFrames = 0; dom.debugColorBox.style.background = '#000'; }
                 }
 
-                let evalThresh = rxPhase === 'IDLE' ? threshold : lockedThresholdDb;
-                let stableF = getWeightedStableFreq(pkF, maxDb); 
+                // Affichage Freq Live
+                if (activeTone) { dom.liveFreq.textContent = `${pkF.toFixed(0)} Hz`; }
+                else if (rxPhase === 'IDLE') { dom.liveFreq.textContent = `Calibrage (Seuil: ${threshold.toFixed(1)} dB)`; dom.liveFreq.style.color = '#555'; }
+                else if (framesInSilence > 3) { dom.liveFreq.textContent = `-- GAP --`; dom.liveFreq.style.color = '#555'; }
+                else { dom.liveFreq.textContent = `${pkF.toFixed(0)} Hz`; dom.liveFreq.style.color = 'var(--green-bright)'; }
 
-                // SON RECONNU
-                if (maxDb > evalThresh && rxPhase !== 'IDLE') {
+                if (maxDb > threshold) {
                     framesInSilence = 0;
-
-                    // LECTURE BINAIRE FSK (800 / 1200 Hz)
-                    if (rxPhase === 'READ_HEADER') {
-                        if (stableF >= 600 && stableF <= 1000) {
-                            if (wasInSilence) { currentBits.push(0); dom.liveFreq.textContent = `BIT_0 (800Hz)`; }
-                            dom.debugColorBox.style.background = '#555';
-                        } 
-                        else if (stableF >= 1000 && stableF <= 1400) {
-                            if (wasInSilence) { currentBits.push(1); dom.liveFreq.textContent = `BIT_1 (1200Hz)`; }
-                            dom.debugColorBox.style.background = '#aaa';
-                        }
-                        dom.liveDataBits.textContent = `Lecture Header : ${currentBits.join('')}`;
-                    }
-
-                    // TOPPixels DÉPART (6500)
-                    else if (rxPhase === 'WAIT_PIXELS_START' && Math.abs(stableF - CONFIG.FREQ_SYNC) < 300) {
-                        rxPhase = 'READ_PIXELS'; valFrames = {};
-                        log('Top Pixel !', 'success'); dom.liveSignalStatus.textContent = "CONSTRUCTION TEMPS RÉEL (X, Y)";
-                    }
-
-                    // LECTURE PIXELS
-                    else if (rxPhase === 'READ_PIXELS') {
-                        // SYNC 6500Hz -> Render!
-                        if (Math.abs(stableF - CONFIG.FREQ_SYNC) < 300) {
-                            if ('r' in valFrames || 'g' in valFrames || 'b' in valFrames) {
-                                let r = valFrames.r ? Math.round(valFrames.r.reduce((a,b)=>a+b,0)/valFrames.r.length) : 0;
-                                let g = valFrames.g ? Math.round(valFrames.g.reduce((a,b)=>a+b,0)/valFrames.g.length) : 0;
-                                let b = valFrames.b ? Math.round(valFrames.b.reduce((a,b)=>a+b,0)/valFrames.b.length) : 0;
-                                
-                                const ctx = dom.receiverCanvas.getContext('2d');
-                                ctx.fillStyle = `rgb(${r},${g},${b})`; ctx.fillRect(currentX, currentY, 1, 1);
-                                
-                                currentX++; if (currentX >= imageW) { currentX = 0; currentY++; }
-                                if (currentX === 0 && currentY < imageH) { ctx.fillStyle='rgba(0,255,65,0.4)'; ctx.fillRect(0, currentY, imageW, 1); }
-                                
-                                let totalRcv = (currentY * imageW) + currentX;
-                                dom.rxProgressFill.style.width = Math.min(100, (totalRcv / (imageW*imageH)) * 100) + '%';
-                                dom.rxProgressText.textContent = `Pixels reconstruits : ${totalRcv} / ${imageW*imageH}`;
-                                
-                                if (currentY >= imageH) { rxPhase = 'IDLE'; log('Image terminée.', 'success'); }
-                                valFrames = {}; 
-                            }
-                        }
-                        // RED BAND (2000 - 3000)
-                        else if (stableF >= CONFIG.RANGE_R[0] - 200 && stableF <= CONFIG.RANGE_R[1] + 200) {
-                            if(!valFrames.r) valFrames.r = []; valFrames.r.push(freqToVal(stableF, CONFIG.RANGE_R[0], CONFIG.RANGE_R[1]));
-                            dom.liveFreq.textContent = `ROUGE: ${valFrames.r[valFrames.r.length-1]}`; dom.debugColorBox.style.background = `rgb(${valFrames.r[valFrames.r.length-1]},0,0)`;
-                        }
-                        // GREEN BAND (3500 - 4500)
-                        else if (stableF >= CONFIG.RANGE_G[0] - 200 && stableF <= CONFIG.RANGE_G[1] + 200) {
-                            if(!valFrames.g) valFrames.g = []; valFrames.g.push(freqToVal(stableF, CONFIG.RANGE_G[0], CONFIG.RANGE_G[1]));
-                            dom.liveFreq.textContent = `VERT: ${valFrames.g[valFrames.g.length-1]}`; dom.debugColorBox.style.background = `rgb(0,${valFrames.g[valFrames.g.length-1]},0)`;
-                        }
-                        // BLUE BAND (5000 - 6000)
-                        else if (stableF >= CONFIG.RANGE_B[0] - 200 && stableF <= CONFIG.RANGE_B[1] + 200) {
-                            if(!valFrames.b) valFrames.b = []; valFrames.b.push(freqToVal(stableF, CONFIG.RANGE_B[0], CONFIG.RANGE_B[1]));
-                            dom.liveFreq.textContent = `BLEU: ${valFrames.b[valFrames.b.length-1]}`; dom.debugColorBox.style.background = `rgb(0,0,${valFrames.b[valFrames.b.length-1]})`;
+                    if (!activeTone) {
+                        activeTone = { start: performance.now(), count: 1, history: [pkF] };
+                    } else {
+                        let tempHist = [...activeTone.history].sort((a,b)=>a-b);
+                        let lastMedian = tempHist[Math.floor(tempHist.length/2)];
+                        
+                        // Si saut brutal de frequence, on lance l'événement directement et on enchaîne
+                        if (Math.abs(pkF - lastMedian) > 300 && activeTone.count >= 2) {
+                            const duration = performance.now() - activeTone.start;
+                            if (activeTone.count >= 2) handleToneDetected(lastMedian, duration);
+                            activeTone = { start: performance.now(), count: 1, history: [pkF] };
+                        } else {
+                            activeTone.count++;
+                            activeTone.history.push(pkF);
                         }
                     }
-                    wasInSilence = false;
-
                 } else {
-                    // SILENCE
-                    wasInSilence = true;
                     framesInSilence++;
-                    dom.debugColorBox.style.background = '#000';
-                    
-                    if (rxPhase === 'READ_HEADER') {
-                        dom.liveFreq.textContent = `Attente Binaire...`; dom.liveFreq.style.color = '#555';
-                        // Validation bloc au gap 500ms (soit ~20 frames à 60fps)
-                        if (framesInSilence === 18 && currentBits.length > 0) {
-                            if (currentBits.length === 16) {
-                                let w = parseInt(currentBits.slice(0, 8).join(''), 2);
-                                let h = parseInt(currentBits.slice(8, 16).join(''), 2);
-                                passes.push({w, h}); log(`[FSK Pass ${passes.length}] : Validation ${w}x${h}`);
-                            } else {
-                                log(`[FSK Pass ${passes.length+1}] Rejeté -> ${currentBits.length}/16 bits.`, 'warning');
-                                passes.push({w: -1, h: -1});
-                            }
-                            currentBits = [];
-                            
-                            if (passes.length === 3) processBinaryMajority(passes);
-                        }
-                    } else if (rxPhase === 'READ_PIXELS') {
-                        dom.liveFreq.textContent = `-- GAP --`; dom.liveFreq.style.color = '#555';
+                    if (framesInSilence > 3 && activeTone) {
+                        const duration = performance.now() - activeTone.start;
+                        let tempHist = [...activeTone.history].sort((a,b)=>a-b);
+                        let lastMedian = tempHist[Math.floor(tempHist.length/2)];
+                        
+                        if (activeTone.count >= 2) { handleToneDetected(lastMedian, duration); }
+                        activeTone = null;
+                        dom.debugColorBox.style.background = '#000';
                     }
                 }
                 animFrame = requestAnimationFrame(loop);
             }
-            log('Triple Verif BINAIRE (FSK) prête.', 'important'); loop();
+            log('Ecoute Dynamique Démarrée (Auto-Calibration)', 'important'); loop();
         }
 
         function stopListening() {
@@ -518,3 +517,4 @@
     </script>
 </body>
 </html>
+
