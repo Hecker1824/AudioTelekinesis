@@ -147,25 +147,25 @@
         const CONFIG = {
             MAX_WIDTH: 80,          
             
-            WAKEUP_FREQ: 7000,
-            WAKEUP_BEEPS: 4,
-            WAKEUP_BEEP_MS: 300,
-            WAKEUP_GAP_MS: 200,
+            WAKEUP_FREQ: 600,       // SON TRÈS GRAVE (600Hz) ET CLAIR
+            WAKEUP_BEEPS: 3,        // 3 bips massifs
+            WAKEUP_BEEP_MS: 600,    // très lents (0.6s)
+            WAKEUP_GAP_MS: 400,
 
-            FREQ_BIT_0: 1000,
-            FREQ_BIT_1: 1500,
-            BIT_BEEP_MS: 150,       
-            BIT_GAP_MS: 100,         
+            FREQ_BIT_0: 1200,       // Légèrement décalés de la voix grave
+            FREQ_BIT_1: 1800,
+            BIT_BEEP_MS: 200,       // Ralentissement un peu pour certitude absolue
+            BIT_GAP_MS: 150,         
             
-            START_BEEP_MS: 600,     
+            START_BEEP_MS: 800,     // Top départ long et massif
             
             BEEP_ON_MS: 100,        
             SYNC_BEEP_MS: 100,      
             
-            // Fréquences Couleurs Pièce ("Plages hautes")
-            RANGE_R:   [2000, 3000],
-            RANGE_G:   [3500, 4500],
-            RANGE_B:   [5000, 6000],
+            // Fréquences Couleurs Pièce (Décalées un peu vers le haut)
+            RANGE_R:   [2500, 3500],
+            RANGE_G:   [4000, 5000],
+            RANGE_B:   [5500, 6500],
 
             FFT_SIZE: 1024          
         };
@@ -358,9 +358,9 @@
 
         function handleToneDetected(freq, duration) {
             if (rxPhase === 'IDLE') {
-                dom.liveSignalStatus.innerHTML = `Mode: VEILLE. Attente de la suite de bips (7000Hz)...<br>Bips: ${wakeupCount} / ${CONFIG.WAKEUP_BEEPS}`;
+                dom.liveSignalStatus.innerHTML = `Mode: VEILLE. Attente de bips GRAVES (600Hz)...<br>Bips: ${wakeupCount} / ${CONFIG.WAKEUP_BEEPS}`;
                 dom.liveSignalStatus.style.color = "#ffaa00";
-                if (Math.abs(freq - CONFIG.WAKEUP_FREQ) < 400 && duration > 150) {
+                if (Math.abs(freq - CONFIG.WAKEUP_FREQ) < 200 && duration > 250) {
                     wakeupCount++;
                     if (wakeupCount >= CONFIG.WAKEUP_BEEPS) {
                         rxPhase = 'READ_WIDTH'; currentBits = []; wakeupCount = 0;
@@ -368,11 +368,11 @@
                         dom.liveSignalStatus.style.color = "#00ff41";
                         log('Eveil validé.', 'success');
                     }
-                } else if (duration > 150) { wakeupCount = 0; }
+                } else if (duration > 250) { wakeupCount = 0; }
             } 
             else if (rxPhase === 'READ_WIDTH') {
-                if (freq >= 800 && freq <= 1200 && duration > 80) { currentBits.push(0); dom.debugColorBox.style.background = '#555'; log('w-0'); }
-                else if (freq >= 1300 && freq <= 1700 && duration > 80) { currentBits.push(1); dom.debugColorBox.style.background = '#aaa'; log('w-1'); }
+                if (freq >= 900 && freq <= 1500 && duration > 80) { currentBits.push(0); dom.debugColorBox.style.background = '#555'; log('w-0'); }
+                else if (freq >= 1501 && freq <= 2100 && duration > 80) { currentBits.push(1); dom.debugColorBox.style.background = '#aaa'; log('w-1'); }
                 dom.liveDataBits.textContent = `Largeur : ${currentBits.join('')}`;
                 
                 if (currentBits.length === 8) {
@@ -383,8 +383,8 @@
                 }
             } 
             else if (rxPhase === 'READ_HEIGHT') {
-                if (freq >= 800 && freq <= 1200 && duration > 80) { currentBits.push(0); dom.debugColorBox.style.background = '#555'; log('h-0'); }
-                else if (freq >= 1300 && freq <= 1700 && duration > 80) { currentBits.push(1); dom.debugColorBox.style.background = '#aaa'; log('h-1'); }
+                if (freq >= 900 && freq <= 1500 && duration > 80) { currentBits.push(0); dom.debugColorBox.style.background = '#555'; log('h-0'); }
+                else if (freq >= 1501 && freq <= 2100 && duration > 80) { currentBits.push(1); dom.debugColorBox.style.background = '#aaa'; log('h-1'); }
                 dom.liveDataBits.textContent = `Hauteur : ${currentBits.join('')}`;
                 
                 if (currentBits.length === 8) {
@@ -397,7 +397,7 @@
                 }
             } 
             else if (rxPhase === 'WAIT_START') {
-                if (Math.abs(freq - CONFIG.WAKEUP_FREQ) < 400 && duration > 300) {
+                if (Math.abs(freq - CONFIG.WAKEUP_FREQ) < 250 && duration > 500) {
                     rxPhase = 'READ_PIXELS';
                     log('Tirage de pixels en direct !', 'success');
                     dom.liveSignalStatus.innerHTML = "RÉCEPTION DES DONNÉES EN DIRECT !";
@@ -444,7 +444,7 @@
 
             const fData = new Float32Array(analyserNode.frequencyBinCount);
             const binSz = audioCtx.sampleRate / CONFIG.FFT_SIZE;
-            const sBin = Math.max(0, Math.floor(400 / binSz)), eBin = Math.min(fData.length - 1, Math.ceil(8500 / binSz)); 
+            const sBin = Math.max(0, Math.floor(100 / binSz)), eBin = Math.min(fData.length - 1, Math.ceil(8500 / binSz)); 
 
             function loop() {
                 if (!isListening) return; analyserNode.getFloatFrequencyData(fData);
@@ -458,9 +458,9 @@
                 }
                 
                 // Calibration auto du seuil durant le silence
-                if (!activeTone && framesInSilence > 10) {
+                if (!activeTone && framesInSilence > 15) {
                     ambientSamples.push(maxDb); 
-                    if (ambientSamples.length > 50) ambientSamples.shift();
+                    if (ambientSamples.length > 30) ambientSamples.shift();
                     const sum = ambientSamples.reduce((a,b)=>a+b,0);
                     threshold = (sum / ambientSamples.length) + 15;
                     if (threshold < -70) threshold = -70;
@@ -517,4 +517,3 @@
     </script>
 </body>
 </html>
-
