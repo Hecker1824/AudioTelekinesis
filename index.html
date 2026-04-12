@@ -157,8 +157,6 @@
             BIT_BEEP_MS: 200,       // Ralentissement un peu pour certitude absolue
             BIT_GAP_MS: 150,         
             
-            START_BEEP_MS: 800,     // Top départ long et massif
-            
             BEEP_ON_MS: 100,        
             SYNC_BEEP_MS: 100,      
             
@@ -264,7 +262,7 @@
             const msPP = (CONFIG.BEEP_ON_MS * 3) + CONFIG.SYNC_BEEP_MS;
             const hdMs = (CONFIG.WAKEUP_BEEPS * (CONFIG.WAKEUP_BEEP_MS + CONFIG.WAKEUP_GAP_MS)) 
                          + (16 * (CONFIG.BIT_BEEP_MS + CONFIG.BIT_GAP_MS))
-                         + 1000 + CONFIG.START_BEEP_MS + 100;
+                         + 1000;
             const totMs = hdMs + ((data.length / 4) * msPP);
             
             const buffer = audioCtx.createBuffer(1, Math.ceil((totMs / 1000) * sr), sr);
@@ -289,13 +287,10 @@
             for (let b of numTo8Bits(w)) { play(b === 0 ? CONFIG.FREQ_BIT_0 : CONFIG.FREQ_BIT_1, CONFIG.BIT_BEEP_MS); gap(CONFIG.BIT_GAP_MS); }
             for (let b of numTo8Bits(h)) { play(b === 0 ? CONFIG.FREQ_BIT_0 : CONFIG.FREQ_BIT_1, CONFIG.BIT_BEEP_MS); gap(CONFIG.BIT_GAP_MS); }
 
-            // 3. SECONDES DE SILENCE
+            // 3. SECONDES DE SILENCE (Prépare le récepteur à l'image incertaine)
             gap(1000);
 
-            // 4. PIXELS START BEEP
-            play(CONFIG.WAKEUP_FREQ, CONFIG.START_BEEP_MS); gap(100); 
-
-            // 5. PIXELS (Accès direct successif, séparation par saut de fréquence !)
+            // 4. PIXELS (Accès direct successif, séparation par saut de fréquence !)
             for(let i=0; i<data.length; i+=4) {
                 play(valToFreq(data[i], CONFIG.RANGE_R[0], CONFIG.RANGE_R[1]), CONFIG.BEEP_ON_MS); 
                 play(valToFreq(data[i+1], CONFIG.RANGE_G[0], CONFIG.RANGE_G[1]), CONFIG.BEEP_ON_MS); 
@@ -390,16 +385,9 @@
                 if (currentBits.length === 8) {
                     imageH = parseInt(currentBits.join(''), 2);
                     if (imageH <= 0 || imageH > CONFIG.MAX_WIDTH) { log('Format H invalide', 'error'); rxPhase = 'IDLE'; return; }
-                    rxPhase = 'WAIT_START';
+                    rxPhase = 'READ_PIXELS';
                     log(`Hauteur confirmée: ${imageH}px`, 'success');
                     initReceiverCanvas(imageW, imageH);
-                    dom.liveSignalStatus.innerHTML = `Format ${imageW}x${imageH}.<br>Attente départ pixels...`;
-                }
-            } 
-            else if (rxPhase === 'WAIT_START') {
-                if (Math.abs(freq - CONFIG.WAKEUP_FREQ) < 250 && duration > 500) {
-                    rxPhase = 'READ_PIXELS';
-                    log('Tirage de pixels en direct !', 'success');
                     dom.liveSignalStatus.innerHTML = "RÉCEPTION DES DONNÉES EN DIRECT !";
                     valFrames = {r:null, g:null, b:null}; pixelHasData = false;
                     currentX = 0; currentY = 0;
